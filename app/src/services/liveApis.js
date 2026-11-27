@@ -364,6 +364,20 @@ export async function searchFreeLive(query, type) {
 }
 
 /**
+ * Supports both TMDB v3 API keys (?api_key=...) AND TMDB v4 Read Access Tokens (Bearer JWT).
+ */
+async function tmdbFetch(pathAndQuery, tmdbKey) {
+  const key = (tmdbKey || '').trim();
+  const isBearer = key.length > 45 || key.startsWith('eyJ');
+  const sep = pathAndQuery.includes('?') ? '&' : '?';
+  const url = isBearer
+    ? `${TMDB_BASE}${pathAndQuery}`
+    : `${TMDB_BASE}${pathAndQuery}${sep}api_key=${encodeURIComponent(key)}`;
+  const headers = isBearer ? { Authorization: `Bearer ${key}`, Accept: 'application/json' } : {};
+  return fetch(url, { headers });
+}
+
+/**
  * Fetches HD poster, backdrop, and live TMDB rating for a single catalog item.
  */
 export async function fetchTmdbForItem(item, tmdbKey) {
@@ -375,10 +389,9 @@ export async function fetchTmdbForItem(item, tmdbKey) {
 
     // 1. Prefer exact IMDb ID lookup if available
     if (item.imdbId) {
-      const findRes = await fetch(
-        `${TMDB_BASE}/find/${encodeURIComponent(item.imdbId)}?api_key=${encodeURIComponent(
-          tmdbKey
-        )}&external_source=imdb_id`
+      const findRes = await tmdbFetch(
+        `/find/${encodeURIComponent(item.imdbId)}?external_source=imdb_id`,
+        tmdbKey
       );
       if (findRes.ok) {
         const findData = await findRes.json();
@@ -391,16 +404,15 @@ export async function fetchTmdbForItem(item, tmdbKey) {
 
     // 2. Fallback to title + year search
     if (!match) {
-      const endpoint = isSeries ? 'search/tv' : 'search/movie';
+      const endpoint = isSeries ? '/search/tv' : '/search/movie';
       const yearParam = item.year
         ? isSeries
           ? `&first_air_date_year=${item.year}`
           : `&year=${item.year}`
         : '';
-      const res = await fetch(
-        `${TMDB_BASE}/${endpoint}?api_key=${encodeURIComponent(
-          tmdbKey
-        )}&query=${encodeURIComponent(item.title)}${yearParam}`
+      const res = await tmdbFetch(
+        `${endpoint}?query=${encodeURIComponent(item.title)}${yearParam}`,
+        tmdbKey
       );
       if (res.ok) {
         const data = await res.json();
@@ -412,13 +424,14 @@ export async function fetchTmdbForItem(item, tmdbKey) {
 
     if (!match) return null;
 
-    return {
+    const out = {
       tmdbId: match.id,
-      posterUrl: match.poster_path ? `${TMDB_IMG_W500}${match.poster_path}` : item.posterUrl || null,
-      backdropUrl: match.backdrop_path ? `${TMDB_IMG_W780}${match.backdrop_path}` : null,
       tmdb: match.vote_average ? Number(match.vote_average.toFixed(1)) : item.tmdb,
       syncedAt: Date.now(),
     };
+    if (match.poster_path) out.posterUrl = `${TMDB_IMG_W500}${match.poster_path}`;
+    if (match.backdrop_path) out.backdropUrl = `${TMDB_IMG_W780}${match.backdrop_path}`;
+    return out;
   } catch {
     return null;
   }
@@ -478,12 +491,11 @@ export async function searchTmdbLive(query, type, tmdbKey) {
   if (!tmdbKey || !query || query.trim().length < 2) return [];
 
   const isSeries = type === 'series';
-  const endpoint = isSeries ? 'search/tv' : 'search/movie';
+  const endpoint = isSeries ? '/search/tv' : '/search/movie';
 
-  const res = await fetch(
-    `${TMDB_BASE}/${endpoint}?api_key=${encodeURIComponent(
-      tmdbKey
-    )}&query=${encodeURIComponent(query.trim())}&include_adult=false`
+  const res = await tmdbFetch(
+    `${endpoint}?query=${encodeURIComponent(query.trim())}&include_adult=false`,
+    tmdbKey
   );
 
   if (!res.ok) {
@@ -534,18 +546,16 @@ export async function searchTmdbLive(query, type, tmdbKey) {
 }
 
 /**
- * Verifies a TMDB v3 API key quickly.
+ * Verifies a TMDB v3 API key or v4 Bearer Read Access Token quickly.
  */
 export async function testTmdbKey(tmdbKey) {
-  if (!tmdbKey) return { ok: false, message: 'Enter a TMDB v3 API key first.' };
+  if (!tmdbKey) return { ok: false, message: 'Enter a TMDB API key or Read Access Token first.' };
   try {
-    const res = await fetch(
-      `${TMDB_BASE}/configuration?api_key=${encodeURIComponent(tmdbKey.trim())}`
-    );
-    if (res.ok) return { ok: true, message: 'TMDB key verified! Ready for HD posters & live search.' };
-    return { ok: false, message: `TMDB returned HTTP ${res.status}. Check your v3 API key.` };
+    const res = await tmdbFetch('/configuration', tmdbKey);
+    if (res.ok) return { ok: true, message: 'TMDB key verified! Ready for live search & sync.' };
+    return { ok: false, message: `TMDB returned HTTP ${res.status}. Check your API key or Bearer token.` };
   } catch {
-    return { ok: false, message: 'Network error reaching TMDB.' };
+    return { ok: false, message: 'Network error reaching TMDB (some ISPs throttle api.themoviedb.org).' };
   }
 }
 

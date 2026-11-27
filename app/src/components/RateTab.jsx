@@ -68,10 +68,12 @@ export default function RateTab({
   const [language, setLanguage] = useState('All');
   const [viewMode, setViewMode] = useState('stack'); // 'stack' | 'grid'
 
-  // Swipe physics state for Card Stack
-  const [drag, setDrag] = useState({ x: 0, y: 0, active: false });
+  // Strict horizontal-only swipe physics (vertical scroll is NEVER intercepted)
+  const [dragX, setDragX] = useState(0);
+  const [isDraggingX, setIsDraggingX] = useState(false);
   const [exitDir, setExitDir] = useState(null);
   const dragOrigin = useRef(null);
+  const lockedAxis = useRef(null); // 'x' | 'y' | null
   const didDrag = useRef(false);
 
   const skippedSet = useMemo(() => new Set(skipped), [skipped]);
@@ -114,70 +116,86 @@ export default function RateTab({
         onRate(item, actionType);
       }
       setExitDir(null);
-      setDrag({ x: 0, y: 0, active: false });
+      setDragX(0);
+      setIsDraggingX(false);
     }, 185);
   };
 
-  // Pointer drag handlers for tactile swipe gestures on Galaxy S25 Ultra & desktop
+  // Horizontal-only swipe handlers — vertical gestures yield immediately to native page scroll
   const handlePointerDown = (e) => {
     if (e.button !== undefined && e.button !== 0) return;
-    e.currentTarget.setPointerCapture?.(e.pointerId);
     dragOrigin.current = { x: e.clientX, y: e.clientY };
+    lockedAxis.current = null;
     didDrag.current = false;
-    setDrag({ x: 0, y: 0, active: true });
   };
 
   const handlePointerMove = (e) => {
     if (!dragOrigin.current) return;
     const dx = e.clientX - dragOrigin.current.x;
     const dy = e.clientY - dragOrigin.current.y;
-    if (Math.abs(dx) > 8 || Math.abs(dy) > 8) {
-      didDrag.current = true;
+
+    if (!lockedAxis.current) {
+      if (Math.abs(dx) < 12 && Math.abs(dy) < 12) return;
+      // Yield immediately to vertical scrolling unless unmistakably horizontal
+      if (Math.abs(dx) > Math.abs(dy) * 1.45) {
+        lockedAxis.current = 'x';
+        didDrag.current = true;
+        setIsDraggingX(true);
+      } else {
+        lockedAxis.current = 'y';
+        didDrag.current = true;
+        dragOrigin.current = null;
+        setDragX(0);
+        setIsDraggingX(false);
+        return;
+      }
     }
-    setDrag({ x: dx, y: dy, active: true });
+
+    if (lockedAxis.current === 'x') {
+      setDragX(dx);
+    }
   };
 
   const handlePointerUp = () => {
-    if (!dragOrigin.current || !currentCard) {
+    if (!dragOrigin.current || lockedAxis.current !== 'x' || !currentCard) {
       dragOrigin.current = null;
-      setDrag({ x: 0, y: 0, active: false });
+      lockedAxis.current = null;
+      setDragX(0);
+      setIsDraggingX(false);
       return;
     }
-    const { x, y } = drag;
-    dragOrigin.current = null;
 
-    if (y < -85 && Math.abs(y) > Math.abs(x)) {
-      triggerCardAction(currentCard, 'loved');
-    } else if (x > 85 && Math.abs(x) >= Math.abs(y)) {
+    const finalX = dragX;
+    dragOrigin.current = null;
+    lockedAxis.current = null;
+
+    if (finalX > 105) {
       triggerCardAction(currentCard, 'liked');
-    } else if (x < -85 && Math.abs(x) >= Math.abs(y)) {
+    } else if (finalX < -105) {
       triggerCardAction(currentCard, 'disliked');
-    } else if (y > 90 && Math.abs(y) > Math.abs(x)) {
-      triggerCardAction(currentCard, 'okayish');
     } else {
-      setDrag({ x: 0, y: 0, active: false });
+      setDragX(0);
+      setIsDraggingX(false);
     }
   };
 
-  // Live swipe intent stamp
+  // Live horizontal-only swipe intent stamp
   let swipeIntent = null;
-  if (drag.active) {
-    if (drag.y < -45 && Math.abs(drag.y) > Math.abs(drag.x)) swipeIntent = 'loved';
-    else if (drag.x > 45 && Math.abs(drag.x) >= Math.abs(drag.y)) swipeIntent = 'liked';
-    else if (drag.x < -45 && Math.abs(drag.x) >= Math.abs(drag.y)) swipeIntent = 'disliked';
-    else if (drag.y > 50 && Math.abs(drag.y) > Math.abs(drag.x)) swipeIntent = 'okayish';
+  if (isDraggingX) {
+    if (dragX > 55) swipeIntent = 'liked';
+    else if (dragX < -55) swipeIntent = 'disliked';
   }
 
   const cardStyle = (() => {
-    if (exitDir === 'loved') return { transform: 'translate3d(0, -135%, 0) scale(0.95)', opacity: 0 };
-    if (exitDir === 'liked') return { transform: 'translate3d(135%, -10%, 0) rotate(14deg)', opacity: 0 };
-    if (exitDir === 'disliked') return { transform: 'translate3d(-135%, -10%, 0) rotate(-14deg)', opacity: 0 };
-    if (exitDir === 'okayish') return { transform: 'translate3d(0, 120%, 0) scale(0.94)', opacity: 0 };
-    if (exitDir === 'skip') return { transform: 'translate3d(0, 40px, 0) scale(0.9)', opacity: 0 };
-    if (drag.active) {
-      const rotate = Math.max(-14, Math.min(14, drag.x * 0.055));
+    if (exitDir === 'loved') return { transform: 'translate3d(0, -18px, 0) scale(1.03)', opacity: 0 };
+    if (exitDir === 'liked') return { transform: 'translate3d(135%, 0, 0) rotate(12deg)', opacity: 0 };
+    if (exitDir === 'disliked') return { transform: 'translate3d(-135%, 0, 0) rotate(-12deg)', opacity: 0 };
+    if (exitDir === 'okayish') return { transform: 'translate3d(0, 14px, 0) scale(0.94)', opacity: 0 };
+    if (exitDir === 'skip') return { transform: 'translate3d(0, 18px, 0) scale(0.92)', opacity: 0 };
+    if (isDraggingX) {
+      const rotate = Math.max(-12, Math.min(12, dragX * 0.05));
       return {
-        transform: `translate3d(${drag.x}px, ${drag.y}px, 0) rotate(${rotate}deg)`,
+        transform: `translate3d(${dragX}px, 0, 0) rotate(${rotate}deg)`,
         transition: 'none',
       };
     }
@@ -410,9 +428,9 @@ export default function RateTab({
             )}
           </div>
 
-          {/* Subtle swipe hint */}
+          {/* Subtle gesture hint */}
           <div className="swipe-hint">
-            Swipe ↑ Loved · → Liked · ↓ Okayish · ← Disliked · Tap card for reviews
+            Tap a tier below · Swipe → Liked / ← Disliked · Tap card for reviews
           </div>
 
           {/* Big Thumb-Friendly 4-Tier Action Bar + Skip */}

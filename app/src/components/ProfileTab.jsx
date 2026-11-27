@@ -396,12 +396,12 @@ export default function ProfileTab({
 
         <div className="api-form">
           <label className="field-group" htmlFor="tmdb-api-key">
-            <span>TMDB API Key (v3 auth — free at themoviedb.org)</span>
+            <span>TMDB API Key (v3) or Read Access Token (v4) — optional</span>
             <input
               id="tmdb-api-key"
               type="password"
               autoComplete="off"
-              placeholder="e.g. a1b2c3d4e5f6..."
+              placeholder="Paste v3 key or v4 Bearer token..."
               value={tmdbInput}
               onChange={(e) => setTmdbInput(e.target.value)}
             />

@@ -116,37 +116,70 @@ function renderMotif(motif, accent, mid, seed) {
 }
 
 export default function CinemaPoster({ item, className = '', variant = 'card' }) {
-  const [resolvedUrl, setResolvedUrl] = useState(item?.posterUrl || null);
-  const [imgFailed, setImgFailed] = useState(false);
-  const [imgLoaded, setImgLoaded] = useState(false);
-  const [triedFallback, setTriedFallback] = useState(false);
+  const candidates = React.useMemo(() => {
+    const list = [];
+    if (item?.posterUrl) list.push(item.posterUrl);
+    if (item?.backupPosterUrl && !list.includes(item.backupPosterUrl)) {
+      list.push(item.backupPosterUrl);
+    }
+    return list;
+  }, [item?.posterUrl, item?.backupPosterUrl]);
 
-  React.useEffect(() => {
-    setResolvedUrl(item?.posterUrl || null);
-    setImgFailed(false);
-    setImgLoaded(false);
-    setTriedFallback(false);
-  }, [item?.id, item?.posterUrl]);
+  const [candidateIdx, setCandidateIdx] = useState(0);
+  const [liveFallbackUrl, setLiveFallbackUrl] = useState(null);
+  const [liveFallbackFailed, setLiveFallbackFailed] = useState(false);
+  const [triedLiveFallback, setTriedLiveFallback] = useState(false);
+  const [loadedUrl, setLoadedUrl] = useState(null);
+  const imgRef = React.useRef(null);
 
-  // Real-time keyless poster lookup if missing or primary URL failed
+  // Reset only when the item itself changes
   React.useEffect(() => {
-    if (resolvedUrl && !imgFailed) return;
-    if (triedFallback || !item?.title) return;
+    setCandidateIdx(0);
+    setLiveFallbackUrl(null);
+    setLiveFallbackFailed(false);
+    setTriedLiveFallback(false);
+  }, [item?.id]);
+
+  const activeUrl =
+    candidateIdx < candidates.length
+      ? candidates[candidateIdx]
+      : !liveFallbackFailed
+      ? liveFallbackUrl
+      : null;
+
+  // If image is already cached in memory/browser, mark loaded immediately so it never gets stuck at opacity 0
+  React.useEffect(() => {
+    const el = imgRef.current;
+    if (el && activeUrl && el.complete && el.naturalWidth > 0) {
+      setLoadedUrl(activeUrl);
+    }
+  }, [activeUrl]);
+
+  // If all primary/backup candidates exhausted, resolve live poster in real time (Wikipedia/TVMaze)
+  React.useEffect(() => {
+    if (candidateIdx < candidates.length) return;
+    if (triedLiveFallback || !item?.title) return;
     let cancelled = false;
-    setTriedFallback(true);
+    setTriedLiveFallback(true);
     fetchFreeLivePoster(item).then((url) => {
       if (!cancelled && url) {
-        setResolvedUrl(url);
-        setImgFailed(false);
-        setImgLoaded(false);
+        setLiveFallbackUrl(url);
       }
     });
     return () => {
       cancelled = true;
     };
-  }, [resolvedUrl, imgFailed, triedFallback, item]);
+  }, [candidateIdx, candidates.length, triedLiveFallback, item]);
 
-  const showImage = Boolean(resolvedUrl) && !imgFailed;
+  const handleImgError = () => {
+    if (candidateIdx < candidates.length) {
+      setCandidateIdx((prev) => prev + 1);
+    } else {
+      setLiveFallbackFailed(true);
+    }
+  };
+
+  const isLoaded = Boolean(activeUrl && loadedUrl === activeUrl);
 
   const palette = item?.palette || ['#121216', '#323645', '#F5C518'];
   const [dark, mid, accent] = palette;
@@ -237,16 +270,18 @@ export default function CinemaPoster({ item, className = '', variant = 'card' })
       </svg>
 
       {/* Official Real-Time HD Poster Overlay */}
-      {showImage && (
+      {activeUrl && (
         <img
-          src={resolvedUrl}
+          ref={imgRef}
+          key={activeUrl}
+          src={activeUrl}
           alt={`${item.title} poster`}
           loading={variant === 'stack' || variant === 'hero' ? 'eager' : 'lazy'}
           decoding="async"
           referrerPolicy="no-referrer"
-          className={`cinema-poster-img ${imgLoaded ? 'is-loaded' : ''}`}
-          onLoad={() => setImgLoaded(true)}
-          onError={() => setImgFailed(true)}
+          className={`cinema-poster-img ${isLoaded ? 'is-loaded' : ''}`}
+          onLoad={() => setLoadedUrl(activeUrl)}
+          onError={handleImgError}
         />
       )}
     </div>

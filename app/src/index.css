@@ -689,7 +689,7 @@ code {
   border: 1px solid var(--border-strong);
   background: var(--surface-2);
   box-shadow: 0 18px 42px rgba(0, 0, 0, 0.72);
-  touch-action: none;
+  touch-action: pan-y;
   user-select: none;
 }
 

@@ -1,5 +1,5 @@
-const CACHE_NAME = 'smdb-pwa-v2';
-const IMAGE_CACHE = 'smdb-posters-v2';
+const CACHE_NAME = 'smdb-pwa-v3';
+const IMAGE_CACHE = 'smdb-posters-v3';
 
 const POSTER_HOSTS = [
   'm.media-amazon.com',
@@ -69,20 +69,20 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Real-time HD posters across CDNs: cache-first with background refresh
+  // Real-time HD posters across CDNs: cache-first with safe error handling
   if (POSTER_HOSTS.some((h) => url.hostname.includes(h))) {
     event.respondWith(
       caches.open(IMAGE_CACHE).then((cache) =>
         cache.match(request).then((cached) => {
-          const networkPromise = fetch(request)
+          if (cached) return cached;
+          return fetch(request)
             .then((response) => {
               if (response && (response.ok || response.type === 'opaque')) {
                 cache.put(request, response.clone());
               }
               return response;
             })
-            .catch(() => cached);
-          return cached || networkPromise;
+            .catch(() => Response.error());
         })
       )
     );

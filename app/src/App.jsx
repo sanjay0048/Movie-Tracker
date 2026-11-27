@@ -78,15 +78,28 @@ export default function App() {
 
   // Merge curated catalog + user live-discovered custom titles + cached TMDB/OMDb enrichment
   const catalog = useMemo(() => {
+    const mergeWithPatch = (item, patch) => {
+      if (!patch) return item;
+      const merged = { ...item, ...patch };
+      // Never let null/broken or ISP-throttled TMDB poster clobber a verified built-in HD poster
+      if (item.posterUrl) {
+        merged.posterUrl = item.posterUrl;
+        if (patch.posterUrl && patch.posterUrl !== item.posterUrl) {
+          merged.backupPosterUrl = patch.posterUrl;
+        }
+      } else if (patch.posterUrl) {
+        merged.posterUrl = patch.posterUrl;
+      }
+      return merged;
+    };
+
     const map = new Map();
     for (const item of CURATED_CATALOG) {
-      const patch = enrichmentCache[item.id];
-      map.set(item.id, patch ? { ...item, ...patch } : item);
+      map.set(item.id, mergeWithPatch(item, enrichmentCache[item.id]));
     }
     for (const custom of state.customTitles || []) {
       if (!map.has(custom.id)) {
-        const patch = enrichmentCache[custom.id];
-        map.set(custom.id, patch ? { ...custom, ...patch } : custom);
+        map.set(custom.id, mergeWithPatch(custom, enrichmentCache[custom.id]));
       }
     }
     return Array.from(map.values());
