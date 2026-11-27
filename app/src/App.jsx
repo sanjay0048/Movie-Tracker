@@ -14,13 +14,20 @@ import {
   saveAppState,
   saveEnrichmentCache,
 } from './services/storage';
+import {
+  fetchTmdbHollywoodFeed,
+  fetchTmdbHollywoodWave,
+} from './services/liveApis';
 import RateTab from './components/RateTab';
 import DiscoverTab from './components/DiscoverTab';
 import ProfileTab from './components/ProfileTab';
 import DetailSheet from './components/DetailSheet';
 
+function normalizeKey(item) {
+  return `${item.type}:${(item.title || '').toLowerCase().replace(/[^a-z0-9]/g, '')}:${item.year || ''}`;
+}
+
 export default function App() {
-  // First-time users land on the Rate tab
   const [activeTab, setActiveTab] = useState('rate');
   const [state, setState] = useState(() => loadAppState());
   const [apiKeys, setApiKeys] = useState(() => loadApiKeys());
@@ -30,7 +37,11 @@ export default function App() {
   const [toast, setToast] = useState(null);
   const [installPrompt, setInstallPrompt] = useState(null);
   const [isStandalone, setIsStandalone] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
 
+  // Track next TMDB page per media/genre feed
+  const tmdbPagesRef = useRef({ movie: 3, series: 3 });
+  const autoExpandedRef = useRef(false);
   const toastTimerRef = useRef(null);
 
   const showToast = useCallback((text, withUndo = false) => {
@@ -51,7 +62,7 @@ export default function App() {
     saveEnrichmentCache(enrichmentCache);
   }, [enrichmentCache]);
 
-  // Detect PWA standalone mode and install prompt (Samsung Galaxy S25 Ultra / Chrome Android)
+  // Detect PWA standalone mode and install prompt
   useEffect(() => {
     const standalone =
       window.matchMedia?.('(display-mode: standalone)').matches ||
@@ -76,12 +87,11 @@ export default function App() {
     };
   }, [showToast]);
 
-  // Merge curated catalog + user live-discovered custom titles + cached TMDB/OMDb enrichment
+  // Merge curated Hollywood catalog + live TMDB discovered Hollywood titles (deduped) + enrichment
   const catalog = useMemo(() => {
     const mergeWithPatch = (item, patch) => {
       if (!patch) return item;
       const merged = { ...item, ...patch };
-      // Never let null/broken or ISP-throttled TMDB poster clobber a verified built-in HD poster
       if (item.posterUrl) {
         merged.posterUrl = item.posterUrl;
         if (patch.posterUrl && patch.posterUrl !== item.posterUrl) {
@@ -93,19 +103,129 @@ export default function App() {
       return merged;
     };
 
-    const map = new Map();
+    const byId = new Map();
+    const seenKeys = new Set();
+
     for (const item of CURATED_CATALOG) {
-      map.set(item.id, mergeWithPatch(item, enrichmentCache[item.id]));
+      byId.set(item.id, mergeWithPatch(item, enrichmentCache[item.id]));
+      seenKeys.add(normalizeKey(item));
     }
+
     for (const custom of state.customTitles || []) {
-      if (!map.has(custom.id)) {
-        map.set(custom.id, mergeWithPatch(custom, enrichmentCache[custom.id]));
+      // Enforce Hollywood-only focus on live-discovered custom titles
+      if (custom.language && custom.language !== 'Hollywood') continue;
+      const k = normalizeKey(custom);
+      if (!byId.has(custom.id) && !seenKeys.has(k)) {
+        byId.set(custom.id, mergeWithPatch(custom, enrichmentCache[custom.id]));
+        seenKeys.add(k);
       }
     }
-    return Array.from(map.values());
+
+    return Array.from(byId.values());
   }, [state.customTitles, enrichmentCache]);
 
   const catalogMap = useMemo(() => new Map(catalog.map((c) => [c.id, c])), [catalog]);
+
+  // Append live TMDB Hollywood titles cleanly into customTitles (deduplicated, capped at 500)
+  const mergeLiveTitles = useCallback((incoming = []) => {
+    if (!incoming || incoming.length === 0) return 0;
+    let addedCount = 0;
+    setState((prev) => {
+      const existingIds = new Set([
+        ...CURATED_CATALOG.map((c) => c.id),
+        ...(prev.customTitles || []).map((c) => c.id),
+      ]);
+      const existingKeys = new Set([
+        ...CURATED_CATALOG.map(normalizeKey),
+        ...(prev.customTitles || []).map(normalizeKey),
+      ]);
+
+      const fresh = [];
+      for (const item of incoming) {
+        if (item.language && item.language !== 'Hollywood') continue;
+        const key = normalizeKey(item);
+        if (!existingIds.has(item.id) && !existingKeys.has(key)) {
+          existingIds.add(item.id);
+          existingKeys.add(key);
+          fresh.push(item);
+        }
+      }
+      addedCount = fresh.length;
+      if (fresh.length === 0) return prev;
+      return {
+        ...prev,
+        customTitles: [...(prev.customTitles || []), ...fresh].slice(0, 500),
+      };
+    });
+    return addedCount;
+  }, []);
+
+  // Automatically expand Hollywood library from TMDB once a TMDB key is configured
+  const handleExpandHollywoodWave = useCallback(
+    async (explicitKey) => {
+      const key = (explicitKey ?? apiKeys.tmdbKey ?? '').trim();
+      if (!key || loadingMore) return;
+      setLoadingMore(true);
+      try {
+        const wave = await fetchTmdbHollywoodWave(key);
+        const added = mergeLiveTitles(wave);
+        if (added > 0) {
+          showToast(`+${added} live Hollywood titles loaded from TMDB`);
+        } else {
+          showToast('Your Hollywood TMDB library is up to date');
+        }
+      } catch {
+        showToast('Could not reach TMDB right now');
+      } finally {
+        setLoadingMore(false);
+      }
+    },
+    [apiKeys.tmdbKey, loadingMore, mergeLiveTitles, showToast]
+  );
+
+  useEffect(() => {
+    if (!apiKeys.tmdbKey || autoExpandedRef.current) return;
+    if ((state.customTitles || []).length >= 60) {
+      autoExpandedRef.current = true;
+      return;
+    }
+    autoExpandedRef.current = true;
+    handleExpandHollywoodWave(apiKeys.tmdbKey);
+  }, [apiKeys.tmdbKey, state.customTitles, handleExpandHollywoodWave]);
+
+  // On-demand pagination: Load More Hollywood Movies or Series from TMDB
+  const handleLoadMoreFromTmdb = useCallback(
+    async (mediaType, genre = 'All') => {
+      if (!apiKeys.tmdbKey || loadingMore) return;
+      setLoadingMore(true);
+      try {
+        const pageKey = genre !== 'All' ? `${mediaType}:${genre}` : mediaType;
+        const nextPage = tmdbPagesRef.current[pageKey] || (genre !== 'All' ? 1 : 3);
+        tmdbPagesRef.current[pageKey] = nextPage + 1;
+
+        const mode = nextPage % 2 === 0 ? 'top_rated' : 'popular';
+        const batch = await fetchTmdbHollywoodFeed(mediaType, nextPage, apiKeys.tmdbKey, {
+          genre,
+          mode,
+        });
+        const added = mergeLiveTitles(batch);
+        if (added > 0) {
+          showToast(
+            `+${added} ${genre !== 'All' ? `${genre} ` : ''}Hollywood ${
+              mediaType === 'series' ? 'series' : 'movies'
+            } added`
+          );
+        } else {
+          showToast('No new unique titles on that page — tap again for next page');
+        }
+      } catch {
+        showToast('Could not load more from TMDB');
+      } finally {
+        setLoadingMore(false);
+      }
+    },
+    [apiKeys.tmdbKey, loadingMore, mergeLiveTitles, showToast]
+  );
 
   // Dynamic Taste DNA profile
   const profile = useMemo(
@@ -113,7 +233,6 @@ export default function App() {
     [catalog, state.ratings]
   );
 
-  // Ensure a live TMDB search result is stored in customTitles when interacted with
   const ensureCustomTitle = useCallback((item) => {
     if (!item || !item.isLiveResult) return;
     setState((prev) => {
@@ -247,7 +366,7 @@ export default function App() {
         const nextList = exists
           ? prev.watchlist.filter((id) => id !== item.id)
           : [item.id, ...prev.watchlist];
-        showToast(exists ? `Removed from Watchlist` : `Saved to Watchlist · ${item.title}`);
+        showToast(exists ? 'Removed from Watchlist' : `Saved to Watchlist · ${item.title}`);
         return { ...prev, watchlist: nextList };
       });
     },
@@ -257,6 +376,9 @@ export default function App() {
   const handleSaveKeys = useCallback((nextKeys) => {
     setApiKeys(nextKeys);
     saveApiKeys(nextKeys);
+    if (nextKeys.tmdbKey) {
+      autoExpandedRef.current = false;
+    }
   }, []);
 
   const handleApplyEnrichment = useCallback((id, patch) => {
@@ -335,7 +457,7 @@ export default function App() {
             aria-label="SMDB Home"
           >
             <span className="smdb-badge">SMDB</span>
-            <span className="brand-tagline">Personal Cinema</span>
+            <span className="brand-tagline">Hollywood Cinema</span>
           </button>
 
           <div className="top-bar__meta">
@@ -355,13 +477,16 @@ export default function App() {
             ratings={state.ratings}
             skipped={state.skipped}
             profile={profile}
+            apiKeys={apiKeys}
             canUndo={undoStack.length > 0}
+            loadingMore={loadingMore}
             onRate={handleRate}
             onSkip={handleSkip}
             onUndo={handleUndo}
             onResetSkipped={handleResetSkipped}
             onSelectTitle={handleSelectTitle}
             onNavigateTab={switchTab}
+            onLoadMoreFromTmdb={handleLoadMoreFromTmdb}
           />
         )}
 
@@ -374,9 +499,11 @@ export default function App() {
             watchlist={state.watchlist}
             profile={profile}
             apiKeys={apiKeys}
+            loadingMore={loadingMore}
             onSelectTitle={handleSelectTitle}
             onToggleWatchlist={handleToggleWatchlist}
             onAddLiveTitle={ensureCustomTitle}
+            onLoadMoreFromTmdb={handleLoadMoreFromTmdb}
           />
         )}
 
@@ -389,9 +516,11 @@ export default function App() {
             watchlist={state.watchlist}
             profile={profile}
             apiKeys={apiKeys}
+            loadingMore={loadingMore}
             onSelectTitle={handleSelectTitle}
             onToggleWatchlist={handleToggleWatchlist}
             onAddLiveTitle={ensureCustomTitle}
+            onLoadMoreFromTmdb={handleLoadMoreFromTmdb}
           />
         )}
 
@@ -405,8 +534,10 @@ export default function App() {
             enrichmentCache={enrichmentCache}
             installPrompt={installPrompt}
             isStandalone={isStandalone}
+            loadingMore={loadingMore}
             onSaveApiKeys={handleSaveKeys}
             onBatchEnrichment={handleBatchEnrichment}
+            onExpandHollywoodFromTmdb={handleExpandHollywoodWave}
             onExportBackup={handleExportBackup}
             onImportBackup={handleImportBackup}
             onResetAll={handleResetAll}

@@ -149,9 +149,6 @@ export default function DetailSheet({
                 <span className={`badge-match ${matchPct >= 88 ? 'match-high' : 'match-mid'}`}>
                   {matchPct}% Match
                 </span>
-                <span className={`badge-lang badge-lang--${item.language.toLowerCase()}`}>
-                  {item.language}
-                </span>
                 <span className="badge-type">
                   {item.type === 'series' ? <Tv size={11} /> : <Film size={11} />}
                   <span>{item.type === 'series' ? 'Series' : 'Movie'}</span>

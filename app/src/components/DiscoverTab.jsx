@@ -8,8 +8,9 @@ import {
   Globe,
   Loader2,
   SlidersHorizontal,
+  PlusCircle,
 } from 'lucide-react';
-import { GENRES, LANGUAGES } from '../data/catalog';
+import { GENRES } from '../data/catalog';
 import {
   buildDiscoverShelves,
   formatRuntimeOrSeasons,
@@ -26,11 +27,12 @@ export default function DiscoverTab({
   watchlist,
   profile,
   apiKeys,
+  loadingMore,
   onSelectTitle,
   onToggleWatchlist,
   onAddLiveTitle,
+  onLoadMoreFromTmdb,
 }) {
-  const [language, setLanguage] = useState('All');
   const [genre, setGenre] = useState('All');
   const [query, setQuery] = useState('');
   const [liveResults, setLiveResults] = useState([]);
@@ -50,10 +52,9 @@ export default function DiscoverTab({
     if (!q) return null;
     return typeCatalog
       .filter((item) => {
-        if (language !== 'All' && item.language !== language) return false;
         const hay = `${item.title} ${item.director || ''} ${(item.genres || []).join(' ')} ${(
           item.cast || []
-        ).join(' ')} ${item.language} ${item.year}`.toLowerCase();
+        ).join(' ')} ${item.year}`.toLowerCase();
         return hay.includes(q);
       })
       .map((item) => {
@@ -61,7 +62,7 @@ export default function DiscoverTab({
         return { ...item, matchPct, reason };
       })
       .sort((a, b) => b.matchPct - a.matchPct);
-  }, [typeCatalog, query, language, profile, ratings]);
+  }, [typeCatalog, query, profile, ratings]);
 
   const { hero, filteredGrid, shelves } = useMemo(
     () =>
@@ -70,10 +71,9 @@ export default function DiscoverTab({
         profile,
         ratings,
         watchlist,
-        languageFilter: language,
         genreFilter: genre,
       }),
-    [typeCatalog, profile, ratings, watchlist, language, genre]
+    [typeCatalog, profile, ratings, watchlist, genre]
   );
 
   const handleLiveSearch = async (e) => {
@@ -115,7 +115,8 @@ export default function DiscoverTab({
     onSelectTitle(item);
   };
 
-  const headingLabel = mediaType === 'series' ? 'Series' : 'Movies';
+  const headingLabel = mediaType === 'series' ? 'Hollywood Series' : 'Hollywood Movies';
+  const shortLabel = mediaType === 'series' ? 'Series' : 'Movies';
 
   return (
     <section className="tab-view discover-tab" aria-label={`Discover ${headingLabel}`}>
@@ -132,7 +133,7 @@ export default function DiscoverTab({
             type="search"
             id={`search-${mediaType}`}
             className="search-bar__input"
-            placeholder={`Search ${headingLabel.toLowerCase()} or hit Enter for live search...`}
+            placeholder={`Search any Hollywood ${shortLabel.toLowerCase()} or hit Enter for live search...`}
             value={query}
             onChange={(e) => {
               setQuery(e.target.value);
@@ -166,20 +167,6 @@ export default function DiscoverTab({
         </form>
       </div>
 
-      {/* Language Filter Pills */}
-      <div className="pill-row" role="group" aria-label="Language filter">
-        {LANGUAGES.map((lang) => (
-          <button
-            key={lang}
-            type="button"
-            className={`filter-pill ${language === lang ? 'is-active' : ''}`}
-            onClick={() => setLanguage(lang)}
-          >
-            {lang}
-          </button>
-        ))}
-      </div>
-
       {/* Genre Filter Chips */}
       {!query.trim() && (
         <div className="genre-strip" role="group" aria-label="Genre filter">
@@ -209,7 +196,7 @@ export default function DiscoverTab({
         <div className="search-results-block">
           <div className="shelf-head">
             <h2>
-              Catalog Matches <span>({localSearchResults?.length || 0})</span>
+              Library Matches <span>({localSearchResults?.length || 0})</span>
             </h2>
           </div>
 
@@ -228,7 +215,7 @@ export default function DiscoverTab({
             </div>
           ) : (
             <div className="search-empty-inline">
-              No built-in {headingLabel.toLowerCase()} matched “{query}”.
+              No titles in your current list matched “{query}”.
               <button
                 type="button"
                 className="inline-link-btn"
@@ -289,8 +276,7 @@ export default function DiscoverTab({
                 <div className="hero-pick__eyebrow">
                   <Sparkles size={12} className="gold-icon" />
                   <span>
-                    #1 {language !== 'All' ? `${language} ` : ''}
-                    {genre !== 'All' ? `${genre} ` : ''}Pick For You
+                    #1 {genre !== 'All' ? `${genre} ` : ''}Pick For You
                   </span>
                 </div>
 
@@ -301,9 +287,6 @@ export default function DiscoverTab({
                   <span className="badge-imdb">
                     <Star size={11} fill="#F5C518" stroke="#F5C518" />
                     <span>{hero.imdb.toFixed(1)}</span>
-                  </span>
-                  <span className={`badge-lang badge-lang--${hero.language.toLowerCase()}`}>
-                    {hero.language}
                   </span>
                 </div>
 
@@ -355,7 +338,7 @@ export default function DiscoverTab({
             <div className="filtered-genre-section">
               <div className="shelf-head">
                 <h2>
-                  {genre} {headingLabel} <span>({filteredGrid.length})</span>
+                  {genre} {shortLabel} <span>({filteredGrid.length})</span>
                 </h2>
                 <button
                   type="button"
@@ -380,10 +363,7 @@ export default function DiscoverTab({
                 </div>
               ) : (
                 <div className="empty-state-card">
-                  <p>
-                    No {language !== 'All' ? language : ''} {genre} {headingLabel.toLowerCase()} yet.
-                    Switch language to All to explore more.
-                  </p>
+                  <p>No {genre} {shortLabel.toLowerCase()} in your current list yet.</p>
                 </div>
               )}
             </div>
@@ -415,6 +395,34 @@ export default function DiscoverTab({
               ))}
             </div>
           )}
+
+          {/* Unlimited TMDB Hollywood Catalog Expansion Footer */}
+          <div className="load-more-bar">
+            {apiKeys?.tmdbKey ? (
+              <button
+                type="button"
+                id={`load-more-${mediaType}`}
+                className="primary-gold-btn"
+                disabled={loadingMore}
+                onClick={() => onLoadMoreFromTmdb?.(mediaType, genre)}
+              >
+                {loadingMore ? <Loader2 size={15} className="spin" /> : <PlusCircle size={15} />}
+                <span>
+                  {loadingMore
+                    ? 'Fetching more Hollywood titles from TMDB...'
+                    : genre !== 'All'
+                    ? `Load More ${genre} ${shortLabel} from TMDB`
+                    : `Load More Hollywood ${shortLabel} from TMDB`}
+                </span>
+              </button>
+            ) : (
+              <p className="muted-tiny">
+                Showing {typeCatalog.length} curated Hollywood {shortLabel.toLowerCase()}. Use the
+                search bar above for live worldwide search, or add a free TMDB key in Profile to
+                stream unlimited Hollywood releases into your shelves.
+              </p>
+            )}
+          </div>
         </>
       )}
     </section>

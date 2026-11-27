@@ -15,6 +15,8 @@ import {
   ThumbsDown,
   Smartphone,
   Star,
+  PlusCircle,
+  Loader2,
 } from 'lucide-react';
 import { GENRES } from '../data/catalog';
 import { formatRuntimeOrSeasons, scoreItem } from '../engine/tasteEngine';
@@ -43,8 +45,10 @@ export default function ProfileTab({
   enrichmentCache,
   installPrompt,
   isStandalone,
+  loadingMore,
   onSaveApiKeys,
   onBatchEnrichment,
+  onExpandHollywoodFromTmdb,
   onExportBackup,
   onImportBackup,
   onResetAll,
@@ -61,10 +65,13 @@ export default function ProfileTab({
 
   const catalogMap = useMemo(() => new Map(catalog.map((c) => [c.id, c])), [catalog]);
 
-  // Cached HD poster count
-  const syncedPosterCount = useMemo(
-    () => Object.values(enrichmentCache || {}).filter((e) => Boolean(e?.posterUrl)).length,
-    [enrichmentCache]
+  const movieCount = useMemo(
+    () => catalog.filter((c) => c.type === 'movie').length,
+    [catalog]
+  );
+  const seriesCount = useMemo(
+    () => catalog.filter((c) => c.type === 'series').length,
+    [catalog]
   );
 
   // History / Watchlist list
@@ -130,7 +137,7 @@ export default function ProfileTab({
     if (!tKey && !oKey) {
       setKeyStatus({
         type: 'err',
-        message: 'Add a free TMDB key (for HD posters) or OMDb key (for live IMDb/RT) first.',
+        message: 'Add a free TMDB key or OMDb key first.',
       });
       return;
     }
@@ -153,11 +160,21 @@ export default function ProfileTab({
       setSyncState({
         running: false,
         pct: 100,
-        text: 'Sync complete! Posters & scores cached offline.',
+        text: 'Sync complete! Live metadata & scores cached offline.',
       });
     } catch {
       setSyncState({ running: false, pct: 0, text: 'Sync interrupted. Try again when online.' });
     }
+  };
+
+  const handleExpandLibrary = async () => {
+    const tKey = tmdbInput.trim();
+    if (!tKey) {
+      setKeyStatus({ type: 'err', message: 'Enter and save your TMDB API key first.' });
+      return;
+    }
+    onSaveApiKeys({ tmdbKey: tKey, omdbKey: omdbInput.trim() });
+    await onExpandHollywoodFromTmdb?.(tKey);
   };
 
   const handleFileChange = (e) => {
@@ -176,7 +193,6 @@ export default function ProfileTab({
     e.target.value = '';
   };
 
-  // Top 6 genres for visual bar chart
   const topGenreBars = useMemo(() => {
     const maxScore = Math.max(
       1,
@@ -188,13 +204,6 @@ export default function ProfileTab({
       return { genre: g, raw, pct, count: profile.genreCounts[g] || 0 };
     });
   }, [profile]);
-
-  const langTotal = Math.max(
-    1,
-    (profile.langCounts.Hollywood || 0) +
-      (profile.langCounts.Tamil || 0) +
-      (profile.langCounts.Malayalam || 0)
-  );
 
   return (
     <section className="tab-view profile-tab" aria-label="Taste DNA and Settings">
@@ -220,7 +229,7 @@ export default function ProfileTab({
             <Dna size={16} />
           </div>
           <div>
-            <div className="dna-eyebrow">YOUR CINEMA PERSONA</div>
+            <div className="dna-eyebrow">YOUR HOLLYWOOD PERSONA</div>
             <h2 className="dna-persona">{profile.persona.title}</h2>
           </div>
         </div>
@@ -275,21 +284,25 @@ export default function ProfileTab({
           )}
         </div>
 
-        {/* Language Balance */}
+        {/* Hollywood Library Overview */}
         <div className="dna-section">
-          <h3 className="dna-section__title">Cinema Balance</h3>
+          <h3 className="dna-section__title">Hollywood Library</h3>
           <div className="lang-balance-grid">
-            {['Hollywood', 'Tamil', 'Malayalam'].map((lang) => {
-              const count = profile.langCounts[lang] || 0;
-              const pct = profile.totalRated > 0 ? Math.round((count / langTotal) * 100) : 0;
-              return (
-                <div key={lang} className="lang-balance-box">
-                  <span className={`badge-lang badge-lang--${lang.toLowerCase()}`}>{lang}</span>
-                  <strong>{pct}%</strong>
-                  <span className="muted-tiny">{count} rated</span>
-                </div>
-              );
-            })}
+            <div className="lang-balance-box">
+              <span className="badge-lang">Movies</span>
+              <strong>{movieCount}</strong>
+              <span className="muted-tiny">{profile.mediaCounts.movie} rated</span>
+            </div>
+            <div className="lang-balance-box">
+              <span className="badge-lang">Series</span>
+              <strong>{seriesCount}</strong>
+              <span className="muted-tiny">{profile.mediaCounts.series} rated</span>
+            </div>
+            <div className="lang-balance-box">
+              <span className="badge-lang">Total Pool</span>
+              <strong>{catalog.length}</strong>
+              <span className="muted-tiny">{apiKeys.tmdbKey ? 'TMDB live on' : 'Built-in'}</span>
+            </div>
           </div>
         </div>
       </div>
@@ -335,7 +348,7 @@ export default function ProfileTab({
                 <div className="history-row__info">
                   <div className="history-row__title">{item.title}</div>
                   <div className="history-row__sub">
-                    <span>{item.language}</span>
+                    <span>{item.type === 'series' ? 'Series' : 'Movie'}</span>
                     <span className="dot">•</span>
                     <span>{item.year}</span>
                     <span className="dot">•</span>
@@ -386,12 +399,13 @@ export default function ProfileTab({
       <div className="settings-panel">
         <div className="panel-title-row">
           <KeyRound size={16} className="gold-icon" />
-          <h2>Live APIs — HD Posters &amp; Reviews (Optional)</h2>
+          <h2>Live APIs — Unlimited Hollywood TMDB &amp; OMDb</h2>
         </div>
         <p className="muted-note">
-          SMDB works 100% offline out of the box. Add optional free API keys to fetch real HD
-          posters, live worldwide search (TMDB), and live IMDb / Rotten Tomatoes scores (OMDb).
-          Keys stay strictly on your device in <code>localStorage</code>.
+          SMDB ships with {movieCount} Hollywood movies &amp; {seriesCount} series with verified
+          posters. Connecting a free TMDB key streams hundreds more Hollywood releases directly into
+          your Movies, Series, and Rate feeds. Keys stay strictly on your device in{' '}
+          <code>localStorage</code>.
         </p>
 
         <div className="api-form">
@@ -408,7 +422,7 @@ export default function ProfileTab({
           </label>
 
           <label className="field-group" htmlFor="omdb-api-key">
-            <span>OMDb API Key (free at omdbapi.com)</span>
+            <span>OMDb API Key (free at omdbapi.com) — optional</span>
             <input
               id="omdb-api-key"
               type="password"
@@ -429,19 +443,22 @@ export default function ProfileTab({
             <button
               type="button"
               className="primary-gold-btn"
+              onClick={handleExpandLibrary}
+              disabled={loadingMore}
+            >
+              {loadingMore ? <Loader2 size={14} className="spin" /> : <PlusCircle size={14} />}
+              <span>{loadingMore ? 'Expanding...' : 'Pull +100 Hollywood from TMDB'}</span>
+            </button>
+            <button
+              type="button"
+              className="secondary-btn"
               onClick={handleSyncCatalog}
               disabled={syncState.running}
             >
               <RefreshCw size={14} className={syncState.running ? 'spin' : ''} />
-              <span>{syncState.running ? 'Syncing...' : 'Sync HD Posters & Scores'}</span>
+              <span>{syncState.running ? 'Syncing...' : 'Sync Live Scores'}</span>
             </button>
           </div>
-
-          {syncedPosterCount > 0 && (
-            <div className="muted-tiny">
-              {syncedPosterCount} / {catalog.length} titles currently enriched with cached HD posters.
-            </div>
-          )}
 
           {syncState.text && (
             <div className="sync-progress-box">
@@ -465,7 +482,7 @@ export default function ProfileTab({
       <div className="settings-panel">
         <h2>On-Device Backup &amp; Storage</h2>
         <p className="muted-note">
-          Export your ratings, Taste DNA, watchlist, and live-added titles as JSON anytime, or
+          Export your ratings, Taste DNA, watchlist, and TMDB-discovered titles as JSON anytime, or
           restore from a previous backup.
         </p>
 

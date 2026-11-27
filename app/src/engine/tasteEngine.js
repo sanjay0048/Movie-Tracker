@@ -19,13 +19,12 @@ export function formatRuntimeOrSeasons(item) {
 }
 
 /**
- * Computes the user's Taste DNA profile from their ratings across catalog items.
+ * Computes the user's Hollywood Taste DNA profile from their ratings across Movies & Series.
  */
 export function buildTasteProfile(catalog, ratings) {
   const genreScores = {};
   const genreCounts = {};
-  const langScores = { Hollywood: 0, Tamil: 0, Malayalam: 0 };
-  const langCounts = { Hollywood: 0, Tamil: 0, Malayalam: 0 };
+  const mediaCounts = { movie: 0, series: 0 };
   const moodScores = {};
   const directorScores = {};
   const tierCounts = { loved: 0, liked: 0, okayish: 0, disliked: 0 };
@@ -45,6 +44,8 @@ export function buildTasteProfile(catalog, ratings) {
 
     const weight = TIER_WEIGHTS[tier];
     tierCounts[tier] += 1;
+    if (item.type === 'series') mediaCounts.series += 1;
+    else mediaCounts.movie += 1;
     ratedItems.push({ item, tier, weight, ratedAt: entry?.ratedAt || 0 });
 
     (item.genres || []).forEach((g) => {
@@ -52,11 +53,6 @@ export function buildTasteProfile(catalog, ratings) {
       genreScores[g] += weight;
       genreCounts[g] = (genreCounts[g] || 0) + 1;
     });
-
-    if (item.language && langScores[item.language] !== undefined) {
-      langScores[item.language] += weight;
-      langCounts[item.language] += 1;
-    }
 
     (item.moods || []).forEach((m) => {
       moodScores[m] = (moodScores[m] || 0) + weight;
@@ -69,7 +65,6 @@ export function buildTasteProfile(catalog, ratings) {
 
   const totalRated = ratedItems.length;
 
-  // Normalize genre affinities to [-1, 1]
   const maxAbsGenre = Math.max(
     1,
     ...Object.values(genreScores).map((v) => Math.abs(v))
@@ -79,59 +74,39 @@ export function buildTasteProfile(catalog, ratings) {
     genreAffinity[g] = genreScores[g] / maxAbsGenre;
   });
 
-  // Normalize language affinities to [-1, 1]
-  const maxAbsLang = Math.max(
-    1,
-    ...Object.values(langScores).map((v) => Math.abs(v))
-  );
-  const langAffinity = {};
-  Object.keys(langScores).forEach((l) => {
-    langAffinity[l] = langScores[l] / maxAbsLang;
-  });
-
-  // Top genres ordered by affinity (for dynamic shelf ordering & DNA display)
   const rankedGenres = [...GENRES].sort((a, b) => {
     const diff = (genreScores[b] || 0) - (genreScores[a] || 0);
     if (Math.abs(diff) > 0.001) return diff;
     return GENRES.indexOf(a) - GENRES.indexOf(b);
   });
 
-  const rankedLanguages = ['Hollywood', 'Tamil', 'Malayalam'].sort(
-    (a, b) => (langScores[b] || 0) - (langScores[a] || 0)
-  );
-
-  // Build persona title
-  const persona = computePersona(totalRated, rankedGenres, genreScores, rankedLanguages, langCounts);
+  const persona = computePersona(totalRated, rankedGenres, genreScores);
 
   return {
     totalRated,
     tierCounts,
+    mediaCounts,
     ratedItems,
     genreScores,
     genreCounts,
     genreAffinity,
-    langScores,
-    langCounts,
-    langAffinity,
     moodScores,
     directorScores,
     rankedGenres,
-    rankedLanguages,
     persona,
   };
 }
 
-function computePersona(totalRated, rankedGenres, genreScores, rankedLanguages, langCounts) {
+function computePersona(totalRated, rankedGenres, genreScores) {
   if (totalRated < 3) {
     return {
       title: 'Calibrating Taste DNA',
-      subtitle: 'Rate a few titles in Hollywood, Tamil & Malayalam to sharpen your personal cinema profile.',
+      subtitle: 'Rate a few Hollywood movies or series to sharpen your personal cinema profile.',
     };
   }
 
   const top1 = rankedGenres[0];
   const top2 = rankedGenres[1];
-  const activeLangs = Object.values(langCounts).filter((c) => c > 0).length;
 
   if (genreScores[top1] <= 0) {
     return {
@@ -153,15 +128,9 @@ function computePersona(totalRated, rankedGenres, genreScores, rankedLanguages, 
     Adventure: 'Epic World-Builder',
   };
 
-  const title = map[top1] || 'Cross-Cinema Explorer';
-  const langNote =
-    activeLangs >= 3
-      ? 'Tri-cinema taste spanning Hollywood, Tamil & Malayalam'
-      : `Leaning into ${rankedLanguages[0]} ${top1} & ${top2}`;
-
   return {
-    title,
-    subtitle: `${langNote} — tuned around ${top1} and ${top2}.`,
+    title: map[top1] || 'Hollywood Cinema Explorer',
+    subtitle: `Tuned around ${top1} and ${top2} storytelling across your Hollywood picks.`,
   };
 }
 
@@ -173,29 +142,22 @@ export function scoreItem(item, profile, ratings) {
   const existing = ratings[item.id];
   const existingTier = typeof existing === 'string' ? existing : existing?.tier;
 
-  // Baseline quality score from IMDb & RT (0..1)
   const imdbNorm = Math.max(0, Math.min(1, ((item.imdb || 7.2) - 5.5) / 3.8));
   const rtNorm = Math.max(0, Math.min(1, ((item.rt || 80) - 50) / 50));
   const qualityScore = imdbNorm * 0.65 + rtNorm * 0.35;
 
-  // Cold start (0 ratings): quality + subtle diversity baseline
   if (profile.totalRated === 0) {
     const matchPct = Math.round(74 + qualityScore * 21);
     const reason = buildColdStartReason(item);
     return { matchPct: Math.min(97, Math.max(68, matchPct)), reason };
   }
 
-  // Genre match (-1..1)
   const genres = item.genres || [];
   const genreAvg =
     genres.length > 0
       ? genres.reduce((acc, g) => acc + (profile.genreAffinity[g] || 0), 0) / genres.length
       : 0;
 
-  // Language match (-1..1)
-  const langAff = profile.langAffinity[item.language] || 0;
-
-  // Mood overlap (-1..1)
   const moods = item.moods || [];
   let moodBoost = 0;
   if (moods.length > 0) {
@@ -203,28 +165,18 @@ export function scoreItem(item, profile, ratings) {
     moodBoost = Math.max(-1, Math.min(1, rawMood / 4.5));
   }
 
-  // Director/Creator bonus
   const dirScore = item.director ? profile.directorScores[item.director] || 0 : 0;
   const dirBoost = Math.max(-0.5, Math.min(0.6, dirScore / 3));
 
-  // Confidence scales up smoothly as the user rates 1 -> 8+ titles
   const confidence = Math.min(1, profile.totalRated / 7);
+  const tasteSignal = genreAvg * 0.54 + moodBoost * 0.28 + dirBoost * 0.18;
 
-  // Weighted raw match score
-  const tasteSignal =
-    genreAvg * 0.46 +
-    moodBoost * 0.24 +
-    langAff * 0.16 +
-    dirBoost * 0.14;
-
-  // Blend quality & taste signal
   const blended =
-    qualityScore * (0.45 - 0.18 * confidence) +
-    ((tasteSignal + 1) / 2) * (0.55 + 0.18 * confidence);
+    qualityScore * (0.44 - 0.18 * confidence) +
+    ((tasteSignal + 1) / 2) * (0.56 + 0.18 * confidence);
 
   let matchPct = Math.round(52 + blended * 47);
 
-  // If the user explicitly rated this title, reflect that clearly
   if (existingTier === 'loved') matchPct = Math.max(matchPct, 96);
   if (existingTier === 'disliked') matchPct = Math.min(matchPct, 44);
 
@@ -242,21 +194,20 @@ function buildColdStartReason(item) {
       : item.rt >= 92
       ? `${item.rt}% Rotten Tomatoes acclaim`
       : `strong ${item.imdb.toFixed(1)} IMDb reviews`;
-  return `Featured ${item.language} ${topGenres} pick backed by ${acclaim}. Rate 3+ titles on the Rate tab to personalize your Match %.`;
+  return `Featured ${topGenres} pick backed by ${acclaim}. Rate 3+ titles on the Rate tab to personalize your Match %.`;
 }
 
 function buildPersonalizedReason(item, profile, matchPct, existingTier) {
   if (existingTier === 'loved') {
-    return `One of your Loved anchors (${item.language} ${(item.genres || []).slice(0, 2).join(' / ')}) actively shaping your SMDB Taste DNA.`;
+    return `One of your Loved anchors (${(item.genres || []).slice(0, 2).join(' / ')}) actively shaping your SMDB Taste DNA.`;
   }
   if (existingTier === 'liked') {
-    return `You Liked this ${item.language} pick — SMDB uses its ${(item.genres || []).slice(0, 2).join(' & ')} DNA to surface similar titles.`;
+    return `You Liked this pick — SMDB uses its ${(item.genres || []).slice(0, 2).join(' & ')} DNA to surface similar titles.`;
   }
   if (existingTier === 'disliked') {
     return `Marked Disliked — SMDB down-ranks similar tonal combinations in your discovery shelves.`;
   }
 
-  // Find best matching Loved/Liked titles that share genre, mood, or director
   const positiveRated = profile.ratedItems.filter(
     (r) => (r.tier === 'loved' || r.tier === 'liked') && r.item.id !== item.id
   );
@@ -269,9 +220,8 @@ function buildPersonalizedReason(item, profile, matchPct, existingTier) {
       overlap += sharedGenres.length * 2.2;
       overlap += sharedMoods.length * 1.8;
       if (item.director && item.director === r.item.director) overlap += 3.5;
-      if (item.language === r.item.language) overlap += 0.9;
       if (r.tier === 'loved') overlap *= 1.35;
-      return { ref: r.item, tier: r.tier, overlap, sharedGenres, sharedMoods };
+      return { ref: r.item, tier: r.tier, overlap };
     })
     .filter((m) => m.overlap >= 2.0)
     .sort((a, b) => b.overlap - a.overlap);
@@ -304,33 +254,24 @@ function buildPersonalizedReason(item, profile, matchPct, existingTier) {
     return `${matchPct}% match — aligns with your strong affinity for ${topGenres.join(' & ')} picks and brings a ${item.imdb.toFixed(1)} IMDb score.`;
   }
 
-  return `${matchPct}% match — critically acclaimed ${item.language} ${(item.genres || [])[0] || 'cinema'} (${item.imdb.toFixed(1)} IMDb, ${item.rt || 85}% RT).`;
+  return `${matchPct}% match — critically acclaimed ${(item.genres || [])[0] || 'Hollywood'} pick (${item.imdb.toFixed(1)} IMDb, ${item.rt || 85}% RT).`;
 }
 
 /**
- * Builds the dynamically ordered horizontal shelves for Movies or Series tab.
+ * Builds dynamically ordered horizontal shelves for Hollywood Movies or Series tab.
  */
 export function buildDiscoverShelves({
   items,
   profile,
   ratings,
   watchlist,
-  languageFilter,
   genreFilter,
 }) {
-  // Filter by language
-  let pool = items;
-  if (languageFilter && languageFilter !== 'All') {
-    pool = pool.filter((it) => it.language === languageFilter);
-  }
-
-  // Score every item
-  const scoredPool = pool.map((item) => {
+  const scoredPool = items.map((item) => {
     const { matchPct, reason } = scoreItem(item, profile, ratings);
     return { ...item, matchPct, reason };
   });
 
-  // If a specific genre chip is selected, return focused filtered list + hero
   if (genreFilter && genreFilter !== 'All') {
     const genreItems = scoredPool
       .filter((it) => (it.genres || []).includes(genreFilter))
@@ -344,7 +285,6 @@ export function buildDiscoverShelves({
     };
   }
 
-  // Hero pick: highest match unrated title (fallback to highest match overall)
   const sortedByMatch = [...scoredPool].sort(
     (a, b) => b.matchPct - a.matchPct || b.imdb - a.imdb
   );
@@ -353,11 +293,11 @@ export function buildDiscoverShelves({
 
   const shelves = [];
 
-  // 1. Top Picks For You (unrated prioritized first)
+  // 1. Top Picks For You
   const topPicks = [
     ...sortedByMatch.filter((it) => !ratings[it.id]),
     ...sortedByMatch.filter((it) => ratings[it.id] && ratings[it.id].tier !== 'disliked'),
-  ].slice(0, 14);
+  ].slice(0, 18);
   if (topPicks.length > 0) {
     shelves.push({
       id: 'top-picks',
@@ -373,7 +313,7 @@ export function buildDiscoverShelves({
   // 2. Critically Acclaimed Online
   const acclaimed = [...scoredPool]
     .sort((a, b) => b.imdb * 10 + (b.rt || 80) * 0.25 - (a.imdb * 10 + (a.rt || 80) * 0.25))
-    .slice(0, 14);
+    .slice(0, 18);
   if (acclaimed.length > 0) {
     shelves.push({
       id: 'critically-acclaimed',
@@ -383,7 +323,21 @@ export function buildDiscoverShelves({
     });
   }
 
-  // 3. Watchlist shelf if user saved titles in this media type
+  // 3. New & Trending (2022+ releases & live TMDB additions)
+  const recent = [...scoredPool]
+    .filter((it) => (it.year || 0) >= 2022)
+    .sort((a, b) => (b.year || 0) - (a.year || 0) || b.matchPct - a.matchPct)
+    .slice(0, 18);
+  if (recent.length > 0) {
+    shelves.push({
+      id: 'recent-releases',
+      title: 'Recent & Trending Hollywood',
+      subtitle: 'Modern releases & live TMDB discoveries',
+      items: recent,
+    });
+  }
+
+  // 4. Watchlist shelf if user saved titles in this media type
   if (watchlist && watchlist.length > 0) {
     const wlSet = new Set(watchlist);
     const saved = scoredPool
@@ -399,7 +353,7 @@ export function buildDiscoverShelves({
     }
   }
 
-  // 4. Dynamically ordered Genre shelves based on Taste DNA!
+  // 5. Dynamically ordered Genre shelves based on Taste DNA
   profile.rankedGenres.forEach((genre) => {
     const genreItems = scoredPool
       .filter((it) => (it.genres || []).includes(genre))
@@ -416,12 +370,12 @@ export function buildDiscoverShelves({
             : affinity > 0
             ? 'Matched to your ratings'
             : null,
-        items: genreItems.slice(0, 14),
+        items: genreItems.slice(0, 18),
       });
     }
   });
 
-  // 5. Hidden Gems shelf
+  // 6. Hidden Gems
   const hiddenGems = scoredPool
     .filter((it) => it.hiddenGem)
     .sort((a, b) => b.matchPct - a.matchPct || b.imdb - a.imdb);
@@ -430,7 +384,7 @@ export function buildDiscoverShelves({
       id: 'hidden-gems',
       title: 'Hidden Gems',
       subtitle: 'Under-the-radar standouts worth discovering',
-      items: hiddenGems.slice(0, 14),
+      items: hiddenGems.slice(0, 18),
     });
   }
 

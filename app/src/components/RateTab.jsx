@@ -15,57 +15,29 @@ import {
   Film,
   Tv,
   Info,
+  PlusCircle,
+  Loader2,
 } from 'lucide-react';
-import { LANGUAGES } from '../data/catalog';
 import CinemaPoster from './CinemaPoster';
 import { formatRuntimeOrSeasons, scoreItem } from '../engine/tasteEngine';
-
-/**
- * Interleaves items across Hollywood, Tamil, and Malayalam so onboarding
- * gives an immediate balanced taste across all three cinemas.
- */
-function interleaveStarterQueue(items) {
-  const starters = items.filter((i) => i.starter);
-  const rest = items.filter((i) => !i.starter);
-
-  const interleave = (list) => {
-    const buckets = {
-      Hollywood: list.filter((x) => x.language === 'Hollywood'),
-      Tamil: list.filter((x) => x.language === 'Tamil'),
-      Malayalam: list.filter((x) => x.language === 'Malayalam'),
-    };
-    const out = [];
-    const maxLen = Math.max(
-      buckets.Hollywood.length,
-      buckets.Tamil.length,
-      buckets.Malayalam.length
-    );
-    for (let i = 0; i < maxLen; i++) {
-      if (buckets.Hollywood[i]) out.push(buckets.Hollywood[i]);
-      if (buckets.Tamil[i]) out.push(buckets.Tamil[i]);
-      if (buckets.Malayalam[i]) out.push(buckets.Malayalam[i]);
-    }
-    return out;
-  };
-
-  return [...interleave(starters), ...interleave(rest)];
-}
 
 export default function RateTab({
   catalog,
   ratings,
   skipped,
   profile,
+  apiKeys,
   canUndo,
+  loadingMore,
   onRate,
   onSkip,
   onUndo,
   onResetSkipped,
   onSelectTitle,
   onNavigateTab,
+  onLoadMoreFromTmdb,
 }) {
   const [mediaType, setMediaType] = useState('movie');
-  const [language, setLanguage] = useState('All');
   const [viewMode, setViewMode] = useState('stack'); // 'stack' | 'grid'
 
   // Strict horizontal-only swipe physics (vertical scroll is NEVER intercepted)
@@ -80,29 +52,26 @@ export default function RateTab({
 
   const orderedMediaCatalog = useMemo(() => {
     const byType = catalog.filter((item) => item.type === mediaType);
-    return interleaveStarterQueue(byType);
+    const starters = byType.filter((i) => i.starter);
+    const rest = byType.filter((i) => !i.starter);
+    return [...starters, ...rest];
   }, [catalog, mediaType]);
 
   const queue = useMemo(() => {
-    const filtered = orderedMediaCatalog.filter((item) => {
-      if (language !== 'All' && item.language !== language) return false;
-      if (ratings[item.id]) return false;
-      if (skippedSet.has(item.id)) return false;
-      return true;
-    });
-    return filtered.map((item) => {
-      const { matchPct, reason } = scoreItem(item, profile, ratings);
-      return { ...item, matchPct, reason };
-    });
-  }, [orderedMediaCatalog, language, ratings, skippedSet, profile]);
+    return orderedMediaCatalog
+      .filter((item) => !ratings[item.id] && !skippedSet.has(item.id))
+      .map((item) => {
+        const { matchPct, reason } = scoreItem(item, profile, ratings);
+        return { ...item, matchPct, reason };
+      });
+  }, [orderedMediaCatalog, ratings, skippedSet, profile]);
 
   const currentCard = queue[0] || null;
   const nextCard = queue[1] || null;
   const thirdCard = queue[2] || null;
 
   const ratedInMediaCount = useMemo(
-    () =>
-      catalog.filter((it) => it.type === mediaType && Boolean(ratings[it.id])).length,
+    () => catalog.filter((it) => it.type === mediaType && Boolean(ratings[it.id])).length,
     [catalog, mediaType, ratings]
   );
 
@@ -136,7 +105,6 @@ export default function RateTab({
 
     if (!lockedAxis.current) {
       if (Math.abs(dx) < 12 && Math.abs(dy) < 12) return;
-      // Yield immediately to vertical scrolling unless unmistakably horizontal
       if (Math.abs(dx) > Math.abs(dy) * 1.45) {
         lockedAxis.current = 'x';
         didDrag.current = true;
@@ -179,7 +147,6 @@ export default function RateTab({
     }
   };
 
-  // Live horizontal-only swipe intent stamp
   let swipeIntent = null;
   if (isDraggingX) {
     if (dragX > 55) swipeIntent = 'liked';
@@ -205,13 +172,13 @@ export default function RateTab({
   const calibrationPct = Math.min(100, Math.round((profile.totalRated / 6) * 100));
 
   return (
-    <section className="tab-view rate-tab" aria-label="Rate Movies and Series">
+    <section className="tab-view rate-tab" aria-label="Rate Hollywood Movies and Series">
       {/* Compact Onboarding & Calibration Strip */}
       <div className="rate-header-bar">
         <div className="rate-header-bar__copy">
           <div className="rate-header-bar__title-row">
             <h1 className="page-heading">Rate &amp; Tune SMDB</h1>
-            {profile.totalRated >= 3 && (
+            {profile.totalRated >= 3 ? (
               <button
                 type="button"
                 className="jump-picks-btn"
@@ -220,12 +187,16 @@ export default function RateTab({
                 <span>See Picks</span>
                 <ArrowRight size={13} />
               </button>
+            ) : (
+              <span className="queue-counter">
+                {queue.length} left · {ratedInMediaCount} rated
+              </span>
             )}
           </div>
           <p className="page-sub">
             {profile.totalRated < 6
-              ? `Rated ${profile.totalRated}/6 starter titles — your Taste DNA updates live with every tap.`
-              : `${profile.totalRated} rated • ${profile.persona.title}`}
+              ? `Rated ${profile.totalRated}/6 Hollywood starter picks — your Taste DNA updates live.`
+              : `${profile.totalRated} rated · ${profile.persona.title} · ${queue.length} in queue`}
           </p>
         </div>
 
@@ -300,39 +271,31 @@ export default function RateTab({
         </div>
       </div>
 
-      {/* Language Filter Pills */}
-      <div className="pill-row-meta">
-        <div className="pill-row" role="group" aria-label="Filter by language">
-          {LANGUAGES.map((lang) => (
-            <button
-              key={lang}
-              type="button"
-              className={`filter-pill ${language === lang ? 'is-active' : ''}`}
-              onClick={() => setLanguage(lang)}
-            >
-              {lang}
-            </button>
-          ))}
-        </div>
-        <span className="queue-counter">
-          {queue.length} left · {ratedInMediaCount} rated
-        </span>
-      </div>
-
       {/* Empty Queue State */}
       {queue.length === 0 ? (
         <div className="empty-state-card">
           <Sparkles size={28} className="gold-icon" />
           <h2>You’ve covered this queue!</h2>
           <p>
-            {skipped.length > 0
-              ? 'All unrated titles in this filter have been rated or skipped. Bring back skipped titles or jump into your personalized discovery shelves.'
-              : 'Every title in this filter is rated! Check out your dynamically ranked shelves.'}
+            {apiKeys?.tmdbKey
+              ? 'Pull another batch of Hollywood titles live from TMDB, or explore your personalized shelves.'
+              : 'Every built-in title here is covered! Explore your picks or add a free TMDB key in Profile to stream thousands more.'}
           </p>
           <div className="empty-state-actions">
+            {apiKeys?.tmdbKey && (
+              <button
+                type="button"
+                className="primary-gold-btn"
+                disabled={loadingMore}
+                onClick={() => onLoadMoreFromTmdb?.(mediaType, 'All')}
+              >
+                {loadingMore ? <Loader2 size={15} className="spin" /> : <PlusCircle size={15} />}
+                <span>Load More from TMDB</span>
+              </button>
+            )}
             <button
               type="button"
-              className="primary-gold-btn"
+              className="secondary-btn"
               onClick={() => onNavigateTab(mediaType === 'series' ? 'series' : 'movies')}
             >
               <span>Open {mediaType === 'series' ? 'Series' : 'Movies'} Picks</span>
@@ -347,7 +310,7 @@ export default function RateTab({
           </div>
         </div>
       ) : viewMode === 'stack' ? (
-        /* ==================== SWIPEABLE CARD STACK VIEW ==================== */
+        /* ==================== HORIZONTAL-ONLY CARD STACK VIEW ==================== */
         <div className="stack-workspace">
           <div className="card-stack">
             {thirdCard && (
@@ -379,22 +342,17 @@ export default function RateTab({
                 <div className="swipe-card__poster-area">
                   <CinemaPoster item={currentCard} variant="stack" />
 
-                  {/* Swipe directional overlay stamp */}
                   {swipeIntent && (
                     <div className={`swipe-stamp swipe-stamp--${swipeIntent}`}>
                       {swipeIntent.toUpperCase()}
                     </div>
                   )}
 
-                  {/* Top metadata badges */}
                   <div className="swipe-card__top">
                     <span className="badge-match match-high">{currentCard.matchPct}% Match</span>
-                    <span className={`badge-lang badge-lang--${currentCard.language.toLowerCase()}`}>
-                      {currentCard.language}
-                    </span>
+                    {currentCard.isLiveResult && <span className="badge-lang">TMDB</span>}
                   </div>
 
-                  {/* Gradient overlay & crisp details at bottom of poster */}
                   <div className="swipe-card__overlay">
                     <div className="swipe-card__score-row">
                       <span className="badge-imdb">
@@ -428,7 +386,6 @@ export default function RateTab({
             )}
           </div>
 
-          {/* Subtle gesture hint */}
           <div className="swipe-hint">
             Tap a tier below · Swipe → Liked / ← Disliked · Tap card for reviews
           </div>
@@ -485,96 +442,114 @@ export default function RateTab({
         </div>
       ) : (
         /* ==================== FAST QUICK GRID VIEW ==================== */
-        <div className="quick-grid">
-          {queue.map((item) => (
-            <article key={item.id} className="quick-card">
-              <div
-                className="quick-card__poster"
-                onClick={() => onSelectTitle(item)}
-                role="button"
-                tabIndex={0}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' || e.key === ' ') {
-                    e.preventDefault();
-                    onSelectTitle(item);
-                  }
-                }}
+        <>
+          <div className="quick-grid">
+            {queue.map((item) => (
+              <article key={item.id} className="quick-card">
+                <div
+                  className="quick-card__poster"
+                  onClick={() => onSelectTitle(item)}
+                  role="button"
+                  tabIndex={0}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      onSelectTitle(item);
+                    }
+                  }}
+                >
+                  <CinemaPoster item={item} />
+                  <div className="title-card__top-badges">
+                    <span className="badge-match match-high">{item.matchPct}%</span>
+                    {item.isLiveResult && <span className="badge-lang">TMDB</span>}
+                  </div>
+                  <div className="title-card__bottom-badges">
+                    <span className="badge-imdb">
+                      <Star size={11} fill="#F5C518" stroke="#F5C518" />
+                      <span>{item.imdb.toFixed(1)}</span>
+                    </span>
+                  </div>
+                </div>
+
+                <div className="quick-card__body" onClick={() => onSelectTitle(item)}>
+                  <h3 className="title-card__title">{item.title}</h3>
+                  <div className="title-card__sub">
+                    <span>{item.year}</span>
+                    <span className="dot">•</span>
+                    <span>{formatRuntimeOrSeasons(item)}</span>
+                  </div>
+                  <div className="title-card__genres">{(item.genres || []).slice(0, 2).join(' · ')}</div>
+                </div>
+
+                <div className="quick-card__tiers">
+                  <button
+                    type="button"
+                    className="q-btn q-btn--loved"
+                    onClick={() => onRate(item, 'loved')}
+                    title="Loved"
+                    aria-label={`Loved ${item.title}`}
+                  >
+                    <Heart size={13} fill="currentColor" />
+                  </button>
+                  <button
+                    type="button"
+                    className="q-btn q-btn--liked"
+                    onClick={() => onRate(item, 'liked')}
+                    title="Liked"
+                    aria-label={`Liked ${item.title}`}
+                  >
+                    <ThumbsUp size={13} />
+                  </button>
+                  <button
+                    type="button"
+                    className="q-btn q-btn--okayish"
+                    onClick={() => onRate(item, 'okayish')}
+                    title="Okayish"
+                    aria-label={`Okayish ${item.title}`}
+                  >
+                    <Minus size={13} />
+                  </button>
+                  <button
+                    type="button"
+                    className="q-btn q-btn--disliked"
+                    onClick={() => onRate(item, 'disliked')}
+                    title="Disliked"
+                    aria-label={`Disliked ${item.title}`}
+                  >
+                    <ThumbsDown size={13} />
+                  </button>
+                  <button
+                    type="button"
+                    className="q-btn q-btn--skip"
+                    onClick={() => onSkip(item)}
+                    title="Haven't Seen / Skip"
+                    aria-label={`Skip ${item.title}`}
+                  >
+                    <SkipForward size={13} />
+                  </button>
+                </div>
+              </article>
+            ))}
+          </div>
+
+          {apiKeys?.tmdbKey && (
+            <div className="load-more-bar">
+              <button
+                type="button"
+                className="secondary-btn"
+                disabled={loadingMore}
+                onClick={() => onLoadMoreFromTmdb?.(mediaType, 'All')}
               >
-                <CinemaPoster item={item} />
-                <div className="title-card__top-badges">
-                  <span className="badge-match match-high">{item.matchPct}%</span>
-                  <span className={`badge-lang badge-lang--${item.language.toLowerCase()}`}>
-                    {item.language}
-                  </span>
-                </div>
-                <div className="title-card__bottom-badges">
-                  <span className="badge-imdb">
-                    <Star size={11} fill="#F5C518" stroke="#F5C518" />
-                    <span>{item.imdb.toFixed(1)}</span>
-                  </span>
-                </div>
-              </div>
-
-              <div className="quick-card__body" onClick={() => onSelectTitle(item)}>
-                <h3 className="title-card__title">{item.title}</h3>
-                <div className="title-card__sub">
-                  <span>{item.year}</span>
-                  <span className="dot">•</span>
-                  <span>{formatRuntimeOrSeasons(item)}</span>
-                </div>
-                <div className="title-card__genres">{(item.genres || []).slice(0, 2).join(' · ')}</div>
-              </div>
-
-              <div className="quick-card__tiers">
-                <button
-                  type="button"
-                  className="q-btn q-btn--loved"
-                  onClick={() => onRate(item, 'loved')}
-                  title="Loved"
-                  aria-label={`Loved ${item.title}`}
-                >
-                  <Heart size={13} fill="currentColor" />
-                </button>
-                <button
-                  type="button"
-                  className="q-btn q-btn--liked"
-                  onClick={() => onRate(item, 'liked')}
-                  title="Liked"
-                  aria-label={`Liked ${item.title}`}
-                >
-                  <ThumbsUp size={13} />
-                </button>
-                <button
-                  type="button"
-                  className="q-btn q-btn--okayish"
-                  onClick={() => onRate(item, 'okayish')}
-                  title="Okayish"
-                  aria-label={`Okayish ${item.title}`}
-                >
-                  <Minus size={13} />
-                </button>
-                <button
-                  type="button"
-                  className="q-btn q-btn--disliked"
-                  onClick={() => onRate(item, 'disliked')}
-                  title="Disliked"
-                  aria-label={`Disliked ${item.title}`}
-                >
-                  <ThumbsDown size={13} />
-                </button>
-                <button
-                  type="button"
-                  className="q-btn q-btn--skip"
-                  onClick={() => onSkip(item)}
-                  title="Haven't Seen / Skip"
-                  aria-label={`Skip ${item.title}`}
-                >
-                  <SkipForward size={13} />
-                </button>
-              </div>
-            </article>
-          ))}
-        </div>
+                {loadingMore ? <Loader2 size={15} className="spin" /> : <PlusCircle size={15} />}
+                <span>
+                  {loadingMore
+                    ? 'Loading Hollywood titles from TMDB...'
+                    : `Load More Hollywood ${mediaType === 'series' ? 'Series' : 'Movies'} from TMDB`}
+                </span>
+              </button>
+            </div>
+          )}
+        </>
       )}
     </section>
   );

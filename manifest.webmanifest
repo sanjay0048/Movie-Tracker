@@ -1,7 +1,7 @@
 {
   "name": "SMDB — Personal Cinema Guide",
   "short_name": "SMDB",
-  "description": "Personal taste-driven movie & series discovery across Hollywood, Tamil, and Malayalam cinema.",
+  "description": "Personal taste-driven Hollywood movie & series discovery with OLED dark design.",
   "id": "./",
   "start_url": "./",
   "scope": "./",

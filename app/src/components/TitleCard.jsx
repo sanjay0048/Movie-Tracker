@@ -40,12 +40,10 @@ export default function TitleCard({
       <div className="title-card__poster-wrap">
         <CinemaPoster item={item} />
 
-        {/* Top overlay strip: Match % and Language tag */}
+        {/* Top overlay strip: Match % and optional Live badge */}
         <div className="title-card__top-badges">
           <span className={`badge-match ${matchTierClass}`}>{matchPct}%</span>
-          <span className={`badge-lang badge-lang--${item.language.toLowerCase()}`}>
-            {item.language}
-          </span>
+          {item.isLiveResult && <span className="badge-lang">TMDB</span>}
         </div>
 
         {/* Bottom-poster overlay: IMDb score + Rated/Watchlist flags */}
