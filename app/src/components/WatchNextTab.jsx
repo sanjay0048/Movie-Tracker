@@ -16,6 +16,7 @@ import {
   Film,
   Tv,
   Bookmark,
+  RefreshCw,
 } from 'lucide-react';
 import CinemaPoster from './CinemaPoster';
 import { buildWatchNextQueue, formatRuntimeOrSeasons } from '../engine/tasteEngine';
@@ -30,6 +31,8 @@ export default function WatchNextTab({
   nowWatchingId,
   profile,
   canUndo,
+  refreshing,
+  onRefresh,
   onWatchNow,
   onClearNowWatching,
   onWatchLater,
@@ -80,6 +83,12 @@ export default function WatchNextTab({
     onDismiss(current);
   };
 
+  const handleRefreshClick = () => {
+    setShowQuickRate(false);
+    if (current) onWatchLater(current);
+    onRefresh?.(mediaFilter, current ? [current.id] : []);
+  };
+
   return (
     <section className="tab-view watchnext-tab" aria-label="What to Watch Next">
       {/* Compact Header Row */}
@@ -97,20 +106,35 @@ export default function WatchNextTab({
           )}
         </div>
 
-        <button
-          type="button"
-          id="wn-undo-btn"
-          className="icon-pill-btn icon-pill-btn--compact"
-          onClick={() => {
-            setShowQuickRate(false);
-            onUndo();
-          }}
-          disabled={!canUndo}
-          aria-label="Undo last Watch Next action"
-        >
-          <Undo2 size={14} />
-          <span>Undo</span>
-        </button>
+        <div className="wn-top-row__actions">
+          <button
+            type="button"
+            id="wn-refresh-btn"
+            className="icon-pill-btn icon-pill-btn--compact"
+            onClick={handleRefreshClick}
+            disabled={refreshing}
+            title="Refresh pick & load fresh Hollywood releases"
+            aria-label="Refresh Watch Next"
+          >
+            <RefreshCw size={13} className={refreshing ? 'spin' : ''} />
+            <span>Fresh</span>
+          </button>
+
+          <button
+            type="button"
+            id="wn-undo-btn"
+            className="icon-pill-btn icon-pill-btn--compact"
+            onClick={() => {
+              setShowQuickRate(false);
+              onUndo();
+            }}
+            disabled={!canUndo}
+            aria-label="Undo last Watch Next action"
+          >
+            <Undo2 size={14} />
+            <span>Undo</span>
+          </button>
+        </div>
       </div>
 
       {/* Zero-Search Media Filter Segmented Pill */}

@@ -11,6 +11,8 @@ export const DEFAULT_STATE = {
   watchNextStep: 0, // monotonically increasing counter driving Watch Later roundtrips
   dismissed: [], // string[] of ids marked "Not For Me" on Watch Next
   nowWatchingId: null, // id currently selected via "Watch Now"
+  refreshEpoch: 0, // increments each Refresh tap to rotate shelves & pull fresh TMDB batches
+  cooledOnRefresh: {}, // { [id]: { returnAtEpoch: number, returnAtTime: number } }
 };
 
 export function loadAppState() {
@@ -28,6 +30,11 @@ export function loadAppState() {
       watchNextStep: typeof parsed.watchNextStep === 'number' ? parsed.watchNextStep : 0,
       dismissed: Array.isArray(parsed.dismissed) ? parsed.dismissed : [],
       nowWatchingId: typeof parsed.nowWatchingId === 'string' ? parsed.nowWatchingId : null,
+      refreshEpoch: typeof parsed.refreshEpoch === 'number' ? parsed.refreshEpoch : 0,
+      cooledOnRefresh:
+        parsed.cooledOnRefresh && typeof parsed.cooledOnRefresh === 'object'
+          ? parsed.cooledOnRefresh
+          : {},
     };
   } catch {
     return { ...DEFAULT_STATE };
@@ -92,7 +99,7 @@ export function saveEnrichmentCache(cache) {
 export function exportBackupJson(state, enrichmentCache) {
   const payload = {
     app: 'SMDB',
-    version: 2,
+    version: 3,
     exportedAt: new Date().toISOString(),
     data: {
       ratings: state.ratings,
@@ -103,6 +110,8 @@ export function exportBackupJson(state, enrichmentCache) {
       watchNextStep: state.watchNextStep,
       dismissed: state.dismissed,
       nowWatchingId: state.nowWatchingId,
+      refreshEpoch: state.refreshEpoch,
+      cooledOnRefresh: state.cooledOnRefresh,
       enrichmentCache,
     },
   };
@@ -135,6 +144,11 @@ export function parseBackupJson(text) {
   const watchNextStep = typeof src.watchNextStep === 'number' ? src.watchNextStep : 0;
   const dismissed = Array.isArray(src.dismissed) ? src.dismissed : [];
   const nowWatchingId = typeof src.nowWatchingId === 'string' ? src.nowWatchingId : null;
+  const refreshEpoch = typeof src.refreshEpoch === 'number' ? src.refreshEpoch : 0;
+  const cooledOnRefresh =
+    src.cooledOnRefresh && typeof src.cooledOnRefresh === 'object'
+      ? src.cooledOnRefresh
+      : {};
   const enrichmentCache =
     src.enrichmentCache && typeof src.enrichmentCache === 'object'
       ? src.enrichmentCache
@@ -150,6 +164,8 @@ export function parseBackupJson(text) {
       watchNextStep,
       dismissed,
       nowWatchingId,
+      refreshEpoch,
+      cooledOnRefresh,
     },
     enrichmentCache,
   };

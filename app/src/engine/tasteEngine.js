@@ -257,8 +257,23 @@ function buildPersonalizedReason(item, profile, matchPct, existingTier) {
   return `${matchPct}% match — critically acclaimed ${(item.genres || [])[0] || 'Hollywood'} pick (${item.imdb.toFixed(1)} IMDb, ${item.rt || 85}% RT).`;
 }
 
+export const REFRESH_COOLDOWN_EPOCHS = 3;
+export const REFRESH_COOLDOWN_MS = 6 * 60 * 60 * 1000; // 6 hours
+
+function quickHash(str = '') {
+  let h = 2166136261;
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return Math.abs(h);
+}
+
 /**
  * Builds dynamically ordered horizontal shelves for Hollywood Movies or Series tab.
+ * Supports Refresh rotation: recently spotlighted picks softly cool for 3 refreshes
+ * (or 6 hours) so fresh picks and new TMDB titles rotate up front, then old picks
+ * automatically roundtrip back later!
  */
 export function buildDiscoverShelves({
   items,
@@ -266,37 +281,70 @@ export function buildDiscoverShelves({
   ratings,
   watchlist,
   genreFilter,
+  refreshEpoch = 0,
+  cooledOnRefresh = {},
 }) {
+  const now = Date.now();
+
   const scoredPool = items.map((item) => {
     const { matchPct, reason } = scoreItem(item, profile, ratings);
-    return { ...item, matchPct, reason };
+    const coolEntry = cooledOnRefresh?.[item.id] || null;
+    const isCooling =
+      Boolean(coolEntry) &&
+      refreshEpoch < (coolEntry.returnAtEpoch ?? 0) &&
+      now < (coolEntry.returnAtTime ?? 0);
+
+    // Deterministic gentle shuffle on refreshEpoch > 0 so shelves feel fresh each tap
+    const jitter =
+      refreshEpoch > 0
+        ? ((quickHash(`${item.id}:${refreshEpoch}`) % 9) - 4) * 0.75
+        : 0;
+
+    // Newly fetched TMDB titles on the latest refresh get a mild spotlight lift
+    const freshBoost =
+      item.refreshedAt && now - item.refreshedAt < 10 * 60 * 1000 ? 4.5 : 0;
+
+    // Soft-cooled titles politely step back until their roundtrip completes (Match % itself stays truthful!)
+    const coolPenalty = isCooling ? -18 : 0;
+
+    return {
+      ...item,
+      matchPct,
+      reason,
+      isCooling,
+      freshScore: matchPct + freshBoost + jitter + coolPenalty,
+    };
   });
 
   if (genreFilter && genreFilter !== 'All') {
     const genreItems = scoredPool
       .filter((it) => (it.genres || []).includes(genreFilter))
-      .sort((a, b) => b.matchPct - a.matchPct || b.imdb - a.imdb);
+      .sort((a, b) => b.freshScore - a.freshScore || b.imdb - a.imdb);
 
     const hero = genreItems.find((it) => !ratings[it.id]) || genreItems[0] || null;
     return {
       hero,
       filteredGrid: genreItems,
       shelves: [],
+      frontRowIds: genreItems.slice(0, 8).map((it) => it.id),
     };
   }
 
-  const sortedByMatch = [...scoredPool].sort(
-    (a, b) => b.matchPct - a.matchPct || b.imdb - a.imdb
+  const sortedByFresh = [...scoredPool].sort(
+    (a, b) => b.freshScore - a.freshScore || b.imdb - a.imdb
   );
   const hero =
-    sortedByMatch.find((it) => !ratings[it.id]) || sortedByMatch[0] || null;
+    sortedByFresh.find((it) => !ratings[it.id] && !it.isCooling) ||
+    sortedByFresh.find((it) => !ratings[it.id]) ||
+    sortedByFresh[0] ||
+    null;
 
   const shelves = [];
 
   // 1. Top Picks For You
   const topPicks = [
-    ...sortedByMatch.filter((it) => !ratings[it.id]),
-    ...sortedByMatch.filter((it) => ratings[it.id] && ratings[it.id].tier !== 'disliked'),
+    ...sortedByFresh.filter((it) => !ratings[it.id]),
+    ...sortedByFresh.filter((it) => ratings[it.id] && ratings[it.id].tier !== 'disliked'),
   ].slice(0, 18);
   if (topPicks.length > 0) {
     shelves.push({
@@ -310,9 +358,13 @@ export function buildDiscoverShelves({
     });
   }
 
-  // 2. Critically Acclaimed Online
+  // 2. Critically Acclaimed Online (respects soft refresh rotation)
   const acclaimed = [...scoredPool]
-    .sort((a, b) => b.imdb * 10 + (b.rt || 80) * 0.25 - (a.imdb * 10 + (a.rt || 80) * 0.25))
+    .sort((a, b) => {
+      const sa = a.imdb * 10 + (a.rt || 80) * 0.25 + (a.isCooling ? -14 : 0);
+      const sb = b.imdb * 10 + (b.rt || 80) * 0.25 + (b.isCooling ? -14 : 0);
+      return sb - sa;
+    })
     .slice(0, 18);
   if (acclaimed.length > 0) {
     shelves.push({
@@ -323,21 +375,25 @@ export function buildDiscoverShelves({
     });
   }
 
-  // 3. New & Trending (2022+ releases & live TMDB additions)
+  // 3. Recent & Trending Hollywood
   const recent = [...scoredPool]
-    .filter((it) => (it.year || 0) >= 2022)
-    .sort((a, b) => (b.year || 0) - (a.year || 0) || b.matchPct - a.matchPct)
+    .filter((it) => (it.year || 0) >= 2022 || it.refreshedAt)
+    .sort((a, b) => {
+      const sa = (a.year || 2020) * 2 + a.freshScore;
+      const sb = (b.year || 2020) * 2 + b.freshScore;
+      return sb - sa;
+    })
     .slice(0, 18);
   if (recent.length > 0) {
     shelves.push({
       id: 'recent-releases',
       title: 'Recent & Trending Hollywood',
-      subtitle: 'Modern releases & live TMDB discoveries',
+      subtitle: 'Modern releases & fresh TMDB arrivals',
       items: recent,
     });
   }
 
-  // 4. Watchlist shelf if user saved titles in this media type
+  // 4. Watchlist shelf
   if (watchlist && watchlist.length > 0) {
     const wlSet = new Set(watchlist);
     const saved = scoredPool
@@ -353,11 +409,11 @@ export function buildDiscoverShelves({
     }
   }
 
-  // 5. Dynamically ordered Genre shelves based on Taste DNA
+  // 5. Dynamically ordered Genre shelves
   profile.rankedGenres.forEach((genre) => {
     const genreItems = scoredPool
       .filter((it) => (it.genres || []).includes(genre))
-      .sort((a, b) => b.matchPct - a.matchPct || b.imdb - a.imdb);
+      .sort((a, b) => b.freshScore - a.freshScore || b.imdb - a.imdb);
 
     if (genreItems.length > 0) {
       const affinity = profile.genreScores[genre] || 0;
@@ -378,7 +434,7 @@ export function buildDiscoverShelves({
   // 6. Hidden Gems
   const hiddenGems = scoredPool
     .filter((it) => it.hiddenGem)
-    .sort((a, b) => b.matchPct - a.matchPct || b.imdb - a.imdb);
+    .sort((a, b) => b.freshScore - a.freshScore || b.imdb - a.imdb);
   if (hiddenGems.length > 0) {
     shelves.push({
       id: 'hidden-gems',
@@ -388,10 +444,18 @@ export function buildDiscoverShelves({
     });
   }
 
+  // Collect the currently spotlighted front-row IDs so tapping Refresh rotates them to come back later
+  const frontRowSet = new Set();
+  if (hero) frontRowSet.add(hero.id);
+  topPicks.slice(0, 5).forEach((it) => frontRowSet.add(it.id));
+  acclaimed.slice(0, 3).forEach((it) => frontRowSet.add(it.id));
+  recent.slice(0, 3).forEach((it) => frontRowSet.add(it.id));
+
   return {
     hero,
     filteredGrid: null,
     shelves,
+    frontRowIds: Array.from(frontRowSet),
   };
 }
 

@@ -17,6 +17,7 @@ import {
   Info,
   PlusCircle,
   Loader2,
+  RefreshCw,
 } from 'lucide-react';
 import CinemaPoster from './CinemaPoster';
 import { formatRuntimeOrSeasons, scoreItem } from '../engine/tasteEngine';
@@ -27,8 +28,12 @@ export default function RateTab({
   skipped,
   profile,
   apiKeys,
+  refreshEpoch,
+  cooledOnRefresh,
+  refreshing,
   canUndo,
   loadingMore,
+  onRefresh,
   onRate,
   onSkip,
   onUndo,
@@ -51,11 +56,41 @@ export default function RateTab({
   const skippedSet = useMemo(() => new Set(skipped), [skipped]);
 
   const orderedMediaCatalog = useMemo(() => {
+    const now = Date.now();
     const byType = catalog.filter((item) => item.type === mediaType);
-    const starters = byType.filter((i) => i.starter);
-    const rest = byType.filter((i) => !i.starter);
-    return [...starters, ...rest];
-  }, [catalog, mediaType]);
+    const isCooling = (item) => {
+      const c = cooledOnRefresh?.[item.id];
+      return Boolean(c) && refreshEpoch < (c.returnAtEpoch ?? 0) && now < (c.returnAtTime ?? 0);
+    };
+
+    const ready = byType.filter((i) => !isCooling(i));
+    const cooling = byType.filter((i) => isCooling(i));
+
+    const sortBucket = (list) => {
+      if (!refreshEpoch) {
+        const starters = list.filter((i) => i.starter);
+        const rest = list.filter((i) => !i.starter);
+        return [...starters, ...rest];
+      }
+      // On refresh, rotate newly fetched & varied unrated titles to the front
+      return [...list].sort((a, b) => {
+        const freshA = a.refreshedAt && now - a.refreshedAt < 10 * 60 * 1000 ? 1 : 0;
+        const freshB = b.refreshedAt && now - b.refreshedAt < 10 * 60 * 1000 ? 1 : 0;
+        if (freshB !== freshA) return freshB - freshA;
+        const hash = (s) => {
+          let h = 2166136261;
+          for (let i = 0; i < s.length; i++) {
+            h ^= s.charCodeAt(i);
+            h = Math.imul(h, 16777619);
+          }
+          return Math.abs(h);
+        };
+        return (hash(`${b.id}:${refreshEpoch}`) % 1000) - (hash(`${a.id}:${refreshEpoch}`) % 1000);
+      });
+    };
+
+    return [...sortBucket(ready), ...cooling];
+  }, [catalog, mediaType, refreshEpoch, cooledOnRefresh]);
 
   const queue = useMemo(() => {
     return orderedMediaCatalog
@@ -226,6 +261,23 @@ export default function RateTab({
         </div>
 
         <div className="rate-controls__right">
+          <button
+            type="button"
+            id="rate-refresh-btn"
+            className="icon-pill-btn icon-pill-btn--icon-only"
+            onClick={() =>
+              onRefresh?.(
+                mediaType,
+                queue.slice(0, 5).map((q) => q.id)
+              )
+            }
+            disabled={refreshing}
+            title="Refresh & shuffle queue (old cards return later)"
+            aria-label="Refresh Rate queue"
+          >
+            <RefreshCw size={15} className={refreshing ? 'spin' : ''} />
+          </button>
+
           <button
             type="button"
             id="rate-undo-btn"

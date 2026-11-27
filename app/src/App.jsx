@@ -3,6 +3,8 @@ import { Play, Sparkles, Film, Tv, User, Undo2 } from 'lucide-react';
 import { CURATED_CATALOG } from './data/catalog';
 import {
   buildTasteProfile,
+  REFRESH_COOLDOWN_EPOCHS,
+  REFRESH_COOLDOWN_MS,
   scoreItem,
   WATCH_LATER_COOLDOWN_MS,
   WATCH_LATER_STEP_GAP,
@@ -20,6 +22,7 @@ import {
   saveEnrichmentCache,
 } from './services/storage';
 import {
+  fetchTmdbFreshBatch,
   fetchTmdbHollywoodFeed,
   fetchTmdbHollywoodWave,
 } from './services/liveApis';
@@ -49,6 +52,7 @@ export default function App() {
   const [installPrompt, setInstallPrompt] = useState(null);
   const [isStandalone, setIsStandalone] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
 
   const tmdbPagesRef = useRef({ movie: 3, series: 3 });
   const autoExpandedRef = useRef(false);
@@ -637,6 +641,68 @@ export default function App() {
 
   const activePersonName = topSheet?.type === 'person' ? topSheet.name : null;
 
+  // Refresh: softly cools currently spotlighted picks (roundtrip back after 3 refreshes / 6h)
+  // and pulls fresh live Hollywood titles from TMDB when key is saved
+  const handleRefresh = useCallback(
+    async (mediaType = 'movie', frontIds = []) => {
+      if (refreshing) return;
+      setRefreshing(true);
+
+      const nextEpoch = (state.refreshEpoch || 0) + 1;
+      const now = Date.now();
+
+      // Rotate front-row picks into roundtrip cooldown & prune expired cooldowns
+      setState((prev) => {
+        const nextCool = {};
+        for (const [id, entry] of Object.entries(prev.cooledOnRefresh || {})) {
+          if (
+            nextEpoch < (entry?.returnAtEpoch ?? 0) &&
+            now < (entry?.returnAtTime ?? 0)
+          ) {
+            nextCool[id] = entry;
+          }
+        }
+        for (const id of frontIds || []) {
+          if (!id) continue;
+          nextCool[id] = {
+            returnAtEpoch: nextEpoch + REFRESH_COOLDOWN_EPOCHS,
+            returnAtTime: now + REFRESH_COOLDOWN_MS,
+          };
+        }
+        return {
+          ...prev,
+          refreshEpoch: nextEpoch,
+          cooledOnRefresh: nextCool,
+        };
+      });
+
+      try {
+        if (apiKeys.tmdbKey) {
+          const topGenre = profile.rankedGenres?.[0] || 'All';
+          const freshBatch = await fetchTmdbFreshBatch(
+            mediaType,
+            nextEpoch,
+            apiKeys.tmdbKey,
+            topGenre
+          );
+          const added = mergeLiveTitles(freshBatch);
+          if (added > 0) {
+            showToast(`Refreshed · +${added} fresh Hollywood picks from TMDB`);
+          } else {
+            showToast('Refreshed · Fresh picks up front — previous picks return later');
+          }
+        } else {
+          showToast('Refreshed · Fresh picks up front — previous picks return later');
+        }
+      } catch {
+        showToast('Refreshed · Fresh picks up front');
+      } finally {
+        window.setTimeout(() => setRefreshing(false), 260);
+      }
+    },
+    [refreshing, state.refreshEpoch, apiKeys.tmdbKey, profile.rankedGenres, mergeLiveTitles, showToast]
+  );
+
   const switchTab = (tab) => {
     setActiveTab(tab);
     window.scrollTo({ top: 0, behavior: 'instant' });
@@ -679,6 +745,8 @@ export default function App() {
             nowWatchingId={state.nowWatchingId}
             profile={profile}
             canUndo={undoStack.length > 0}
+            refreshing={refreshing}
+            onRefresh={handleRefresh}
             onWatchNow={handleWatchNow}
             onClearNowWatching={handleClearNowWatching}
             onWatchLater={handleWatchLater}
@@ -698,8 +766,12 @@ export default function App() {
             skipped={state.skipped}
             profile={profile}
             apiKeys={apiKeys}
+            refreshEpoch={state.refreshEpoch}
+            cooledOnRefresh={state.cooledOnRefresh}
+            refreshing={refreshing}
             canUndo={undoStack.length > 0}
             loadingMore={loadingMore}
+            onRefresh={handleRefresh}
             onRate={handleRate}
             onSkip={handleSkip}
             onUndo={handleUndo}
@@ -719,7 +791,11 @@ export default function App() {
             watchlist={state.watchlist}
             profile={profile}
             apiKeys={apiKeys}
+            refreshEpoch={state.refreshEpoch}
+            cooledOnRefresh={state.cooledOnRefresh}
+            refreshing={refreshing}
             loadingMore={loadingMore}
+            onRefresh={handleRefresh}
             onSelectTitle={handleSelectTitle}
             onSelectPerson={handleSelectPerson}
             onToggleWatchlist={handleToggleWatchlist}
@@ -737,7 +813,11 @@ export default function App() {
             watchlist={state.watchlist}
             profile={profile}
             apiKeys={apiKeys}
+            refreshEpoch={state.refreshEpoch}
+            cooledOnRefresh={state.cooledOnRefresh}
+            refreshing={refreshing}
             loadingMore={loadingMore}
+            onRefresh={handleRefresh}
             onSelectTitle={handleSelectTitle}
             onSelectPerson={handleSelectPerson}
             onToggleWatchlist={handleToggleWatchlist}

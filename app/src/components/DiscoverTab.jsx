@@ -11,6 +11,7 @@ import {
   PlusCircle,
   Users,
   User,
+  RefreshCw,
 } from 'lucide-react';
 import { GENRES } from '../data/catalog';
 import {
@@ -33,7 +34,11 @@ export default function DiscoverTab({
   watchlist,
   profile,
   apiKeys,
+  refreshEpoch,
+  cooledOnRefresh,
+  refreshing,
   loadingMore,
+  onRefresh,
   onSelectTitle,
   onSelectPerson,
   onToggleWatchlist,
@@ -134,7 +139,7 @@ export default function DiscoverTab({
       .sort((a, b) => b.matchPct - a.matchPct);
   }, [typeCatalog, query, profile, ratings]);
 
-  const { hero, filteredGrid, shelves } = useMemo(
+  const { hero, filteredGrid, shelves, frontRowIds } = useMemo(
     () =>
       buildDiscoverShelves({
         items: typeCatalog,
@@ -142,8 +147,10 @@ export default function DiscoverTab({
         ratings,
         watchlist,
         genreFilter: genre,
+        refreshEpoch,
+        cooledOnRefresh,
       }),
-    [typeCatalog, profile, ratings, watchlist, genre]
+    [typeCatalog, profile, ratings, watchlist, genre, refreshEpoch, cooledOnRefresh]
   );
 
   const handleLiveSearch = async (e) => {
@@ -199,8 +206,21 @@ export default function DiscoverTab({
       {/* Header & Inline Search */}
       <div className="discover-top">
         <div className="discover-top__head">
-          <h1 className="page-heading">{headingLabel}</h1>
-          <span className="discover-count">{typeCatalog.length} titles</span>
+          <div className="discover-top__title-wrap">
+            <h1 className="page-heading">{headingLabel}</h1>
+            <span className="discover-count">{typeCatalog.length}</span>
+          </div>
+          <button
+            type="button"
+            id={`refresh-${mediaType}`}
+            className="refresh-pill-btn"
+            disabled={refreshing}
+            onClick={() => onRefresh?.(mediaType, frontRowIds)}
+            title="Refresh list with fresh picks & new TMDB arrivals"
+          >
+            <RefreshCw size={13} className={refreshing ? 'spin' : ''} />
+            <span>{refreshing ? 'Refreshing' : 'Refresh'}</span>
+          </button>
         </div>
 
         <form className="search-bar" onSubmit={handleLiveSearch}>

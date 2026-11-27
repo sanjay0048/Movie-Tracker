@@ -888,4 +888,59 @@ export async function fetchTmdbCreditsForItem(item, tmdbKey) {
   }
 }
 
+/**
+ * Fetches a fresh batch of Hollywood Movies or Series from TMDB when the user taps Refresh,
+ * cycling through Trending, Now Playing / On Air, Top Taste Genre, Deep Top Rated, and Popular.
+ */
+export async function fetchTmdbFreshBatch(mediaType, refreshEpoch, tmdbKey, topGenre = 'All') {
+  if (!tmdbKey) return [];
+  const types = mediaType === 'all' ? ['movie', 'series'] : [mediaType];
+  const slot = refreshEpoch % 5;
+  const page = Math.floor(refreshEpoch / 5) + 1;
+
+  const fetchOneType = async (t) => {
+    const isSeries = t === 'series';
+    try {
+      if (slot === 0) {
+        const res = await tmdbFetch(
+          `/trending/${isSeries ? 'tv' : 'movie'}/week?page=${page}`,
+          tmdbKey
+        );
+        if (res.ok) {
+          const data = await res.json();
+          return (Array.isArray(data.results) ? data.results : [])
+            .filter((r) => r.original_language === 'en' && r.poster_path)
+            .map((r) => ({ ...mapTmdbResultToItem(r, t), refreshedAt: Date.now() }));
+        }
+      }
+      if (slot === 1) {
+        const ep = isSeries ? '/tv/on_the_air' : '/movie/now_playing';
+        const res = await tmdbFetch(`${ep}?page=${page}`, tmdbKey);
+        if (res.ok) {
+          const data = await res.json();
+          return (Array.isArray(data.results) ? data.results : [])
+            .filter((r) => r.original_language === 'en' && r.poster_path)
+            .map((r) => ({ ...mapTmdbResultToItem(r, t), refreshedAt: Date.now() }));
+        }
+      }
+      if (slot === 2 && topGenre && topGenre !== 'All') {
+        const list = await fetchTmdbHollywoodFeed(t, page, tmdbKey, {
+          genre: topGenre,
+          mode: 'popular',
+        });
+        return list.map((item) => ({ ...item, refreshedAt: Date.now() }));
+      }
+      const mode = slot === 3 ? 'top_rated' : 'popular';
+      const list = await fetchTmdbHollywoodFeed(t, page + 2, tmdbKey, { mode });
+      return list.map((item) => ({ ...item, refreshedAt: Date.now() }));
+    } catch {
+      return [];
+    }
+  };
+
+  const results = await Promise.all(types.map(fetchOneType));
+  return results.flat();
+}
+
+
 
