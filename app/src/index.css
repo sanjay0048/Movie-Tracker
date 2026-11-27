@@ -37,7 +37,7 @@
 
   --safe-top: env(safe-area-inset-top, 0px);
   --safe-bottom: env(safe-area-inset-bottom, 0px);
-  --nav-height: 64px;
+  --nav-height: 58px;
   --shell-max: 960px;
 }
 
@@ -125,8 +125,8 @@ code {
 .top-bar__inner {
   max-width: var(--shell-max);
   margin: 0 auto;
-  height: 54px;
-  padding: 0 16px;
+  height: 46px;
+  padding: 0 14px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -135,7 +135,7 @@ code {
 .brand-lockup {
   display: inline-flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
 }
 
 .smdb-badge {
@@ -145,17 +145,17 @@ code {
   background: linear-gradient(180deg, #ffd43b 0%, #f5c518 65%, #e2b100 100%);
   color: #09090b;
   font-family: var(--font-display);
-  font-size: 22px;
+  font-size: 20px;
   font-weight: 800;
   letter-spacing: 0.04em;
   line-height: 1;
-  padding: 5px 10px 3px;
+  padding: 4px 9px 2px;
   border-radius: 6px;
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35), 0 2px 10px rgba(245, 197, 24, 0.18);
 }
 
 .brand-tagline {
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 600;
   letter-spacing: 0.08em;
   text-transform: uppercase;
@@ -166,11 +166,11 @@ code {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 5px 11px;
+  padding: 4px 10px;
   border-radius: 999px;
   background: var(--surface-2);
   border: 1px solid var(--border-subtle);
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   color: var(--text-secondary);
@@ -189,20 +189,28 @@ code {
   width: 100%;
   max-width: var(--shell-max);
   margin: 0 auto;
-  padding: 14px 16px calc(var(--nav-height) + var(--safe-bottom) + 28px);
+  padding: 8px 14px calc(var(--nav-height) + var(--safe-bottom) + 12px);
 }
 
 .tab-view {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 12px;
+}
+
+.rate-tab {
+  gap: 8px;
 }
 
 .page-heading {
-  font-size: 22px;
+  font-size: 20px;
   font-weight: 800;
   letter-spacing: -0.025em;
   color: var(--text-primary);
+}
+
+.page-heading--compact {
+  font-size: 17px;
 }
 
 .page-sub {
@@ -669,16 +677,15 @@ code {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 10px;
-  margin-top: 2px;
+  gap: 8px;
+  margin-top: 0;
 }
 
 .card-stack {
   position: relative;
   width: 100%;
   max-width: 376px;
-  height: min(40dvh, 368px);
-  min-height: 296px;
+  height: clamp(236px, calc(100dvh - 332px - var(--safe-top) - var(--safe-bottom)), 440px);
 }
 
 .swipe-card {
@@ -848,12 +855,12 @@ code {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 5px;
-  min-height: 62px;
-  border-radius: 14px;
+  gap: 4px;
+  min-height: 54px;
+  border-radius: 13px;
   background: var(--surface-2);
   border: 1px solid var(--border-subtle);
-  font-size: 11.5px;
+  font-size: 11px;
   font-weight: 700;
   transition: transform 0.12s ease, background 0.16s ease, border-color 0.16s ease;
 }
@@ -889,7 +896,7 @@ code {
 .skip-wide-btn {
   width: 100%;
   max-width: 396px;
-  height: 42px;
+  height: 38px;
   display: inline-flex;
   align-items: center;
   justify-content: center;

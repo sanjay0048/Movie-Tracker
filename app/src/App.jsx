@@ -270,16 +270,8 @@ export default function App() {
           skipped: prev.skipped.filter((sid) => sid !== item.id),
         };
       });
-
-      const labelMap = {
-        loved: 'Loved',
-        liked: 'Liked',
-        okayish: 'Okayish',
-        disliked: 'Disliked',
-      };
-      showToast(`${labelMap[tier]} · ${item.title}`, true);
     },
-    [state.ratings, state.skipped, showToast]
+    [state.ratings, state.skipped]
   );
 
   const handleClearRating = useCallback(
@@ -296,9 +288,8 @@ export default function App() {
         delete nextRatings[id];
         return { ...prev, ratings: nextRatings };
       });
-      showToast('Rating cleared', true);
     },
-    [catalogMap, state.ratings, showToast]
+    [catalogMap, state.ratings]
   );
 
   const handleSkip = useCallback(
@@ -314,9 +305,8 @@ export default function App() {
           ? prev.skipped
           : [...prev.skipped, item.id],
       }));
-      showToast(`Skipped · ${item.title}`, true);
     },
-    [showToast]
+    []
   );
 
   const handleUndo = useCallback(() => {

@@ -173,31 +173,24 @@ export default function RateTab({
 
   return (
     <section className="tab-view rate-tab" aria-label="Rate Hollywood Movies and Series">
-      {/* Compact Onboarding & Calibration Strip */}
+      {/* Compact Single-Row Calibration Strip */}
       <div className="rate-header-bar">
-        <div className="rate-header-bar__copy">
-          <div className="rate-header-bar__title-row">
-            <h1 className="page-heading">Rate &amp; Tune SMDB</h1>
-            {profile.totalRated >= 3 ? (
-              <button
-                type="button"
-                className="jump-picks-btn"
-                onClick={() => onNavigateTab(mediaType === 'series' ? 'series' : 'movies')}
-              >
-                <span>See Picks</span>
-                <ArrowRight size={13} />
-              </button>
-            ) : (
-              <span className="queue-counter">
-                {queue.length} left · {ratedInMediaCount} rated
-              </span>
-            )}
-          </div>
-          <p className="page-sub">
-            {profile.totalRated < 6
-              ? `Rated ${profile.totalRated}/6 Hollywood starter picks — your Taste DNA updates live.`
-              : `${profile.totalRated} rated · ${profile.persona.title} · ${queue.length} in queue`}
-          </p>
+        <div className="rate-header-bar__title-row">
+          <h1 className="page-heading page-heading--compact">Rate &amp; Tune</h1>
+          {profile.totalRated >= 3 ? (
+            <button
+              type="button"
+              className="jump-picks-btn"
+              onClick={() => onNavigateTab(mediaType === 'series' ? 'series' : 'movies')}
+            >
+              <span>See Picks</span>
+              <ArrowRight size={12} />
+            </button>
+          ) : (
+            <span className="queue-counter">
+              {profile.totalRated}/6 tuned · {queue.length} left
+            </span>
+          )}
         </div>
 
         <div className="calibration-track" aria-hidden="true">
@@ -384,10 +377,6 @@ export default function RateTab({
                 </div>
               </div>
             )}
-          </div>
-
-          <div className="swipe-hint">
-            Tap a tier below · Swipe → Liked / ← Disliked · Tap card for reviews
           </div>
 
           {/* Big Thumb-Friendly 4-Tier Action Bar + Skip */}
