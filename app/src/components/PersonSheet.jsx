@@ -1,11 +1,18 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { X, Film, Tv, Sparkles, Loader2, User } from 'lucide-react';
+import { X, ArrowLeft, Film, Tv, Sparkles, Loader2, User } from 'lucide-react';
 import { scoreItem } from '../engine/tasteEngine';
 import { fetchTmdbPersonFilmography } from '../services/liveApis';
 import TitleCard from './TitleCard';
 
+// Module-level cache so stepping back from a movie to an actor's list is instant (0ms)
+const filmographyCache = new Map();
+
 function normName(s = '') {
   return s.toLowerCase().trim();
+}
+
+function normalizeTitleKey(item) {
+  return `${item.type}:${(item.title || '').toLowerCase().replace(/[^a-z0-9]/g, '')}:${item.year || ''}`;
 }
 
 function itemFeaturesPerson(item, personName) {
@@ -20,30 +27,42 @@ function itemFeaturesPerson(item, personName) {
 
 export default function PersonSheet({
   personName,
+  backLabel,
   catalog,
   ratings,
   watchlist,
   profile,
   apiKeys,
-  onClose,
+  onBack,
   onSelectTitle,
   onAddLiveTitles,
 }) {
+  const cachedInit = personName ? filmographyCache.get(normName(personName)) : null;
   const [mediaFilter, setMediaFilter] = useState('all'); // 'all' | 'movie' | 'series'
-  const [liveItems, setLiveItems] = useState([]);
-  const [personMeta, setPersonMeta] = useState(null);
+  const [liveItems, setLiveItems] = useState(() => cachedInit?.items || []);
+  const [personMeta, setPersonMeta] = useState(() => cachedInit?.person || null);
   const [loading, setLoading] = useState(false);
 
   const watchlistSet = useMemo(() => new Set(watchlist || []), [watchlist]);
 
+  // Lookup map of existing catalog items by normalized title+year so TMDB filmography
+  // entries like Matt Damon -> Interstellar resolve to the canonical built-in catalog item!
+  const catalogByKey = useMemo(() => {
+    const map = new Map();
+    for (const item of catalog) {
+      map.set(normalizeTitleKey(item), item);
+    }
+    return map;
+  }, [catalog]);
+
   useEffect(() => {
     if (!personName) return;
-    setMediaFilter('all');
-    setLiveItems([]);
-    setPersonMeta(null);
+    const cached = filmographyCache.get(normName(personName));
+    setLiveItems(cached?.items || []);
+    setPersonMeta(cached?.person || null);
 
     const onKeyDown = (e) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') onBack();
     };
     document.addEventListener('keydown', onKeyDown);
     document.body.style.overflow = 'hidden';
@@ -51,17 +70,21 @@ export default function PersonSheet({
       document.removeEventListener('keydown', onKeyDown);
       document.body.style.overflow = '';
     };
-  }, [personName, onClose]);
+  }, [personName, onBack]);
 
-  // Automatically fetch live TMDB filmography when a TMDB key is configured
+  // Fetch live TMDB filmography if not already cached
   useEffect(() => {
     if (!personName || !apiKeys?.tmdbKey) return;
+    const key = normName(personName);
+    if (filmographyCache.has(key)) return;
+
     let cancelled = false;
     setLoading(true);
 
     fetchTmdbPersonFilmography(personName, apiKeys.tmdbKey)
       .then(({ person, items }) => {
         if (cancelled) return;
+        filmographyCache.set(key, { person, items: items || [] });
         if (person) setPersonMeta(person);
         if (items && items.length > 0) {
           setLiveItems(items);
@@ -82,25 +105,27 @@ export default function PersonSheet({
     const seenKeys = new Set();
     const out = [];
 
-    const addIfNew = (item) => {
-      const k = `${item.type}:${(item.title || '').toLowerCase().replace(/[^a-z0-9]/g, '')}:${item.year || ''}`;
+    const addItem = (item) => {
+      const k = normalizeTitleKey(item);
       if (seenKeys.has(k)) return;
       seenKeys.add(k);
-      const { matchPct, reason } = scoreItem(item, profile, ratings);
-      out.push({ ...item, matchPct, reason });
+      // Always prefer the canonical item in catalog if present (preserves ratings, posters, IMDb/RT)
+      const canonical = catalogByKey.get(k) || item;
+      const { matchPct, reason } = scoreItem(canonical, profile, ratings);
+      out.push({ ...canonical, matchPct, reason });
     };
 
-    // 1. Local catalog matches first (richer verified metadata + IMDb/RT scores)
+    // 1. Direct local catalog matches first
     for (const item of catalog) {
-      if (itemFeaturesPerson(item, personName)) addIfNew(item);
+      if (itemFeaturesPerson(item, personName)) addItem(item);
     }
-    // 2. Live TMDB filmography additions
+    // 2. Live TMDB filmography additions (canonicalized against catalogByKey)
     for (const item of liveItems) {
-      addIfNew(item);
+      addItem(item);
     }
 
     return out.sort((a, b) => b.matchPct - a.matchPct || (b.imdb || 0) - (a.imdb || 0));
-  }, [personName, catalog, liveItems, profile, ratings]);
+  }, [personName, catalog, catalogByKey, liveItems, profile, ratings]);
 
   const filteredList = useMemo(() => {
     if (mediaFilter === 'all') return combinedList;
@@ -116,7 +141,7 @@ export default function PersonSheet({
     <div
       className="sheet-backdrop"
       onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
+        if (e.target === e.currentTarget) onBack();
       }}
       role="dialog"
       aria-modal="true"
@@ -124,12 +149,23 @@ export default function PersonSheet({
     >
       <div className="detail-sheet person-sheet">
         <div className="detail-sheet__handle-row">
+          {backLabel && (
+            <button
+              type="button"
+              className="sheet-back-btn"
+              onClick={onBack}
+              aria-label={`Back to ${backLabel}`}
+            >
+              <ArrowLeft size={15} />
+              <span>{backLabel}</span>
+            </button>
+          )}
           <div className="detail-sheet__handle" />
           <button
             type="button"
             className="icon-circle-btn detail-sheet__close"
-            onClick={onClose}
-            aria-label="Close filmography"
+            onClick={onBack}
+            aria-label="Go back"
           >
             <X size={18} />
           </button>
@@ -210,10 +246,7 @@ export default function PersonSheet({
                   matchPct={item.matchPct}
                   ratingTier={ratings[item.id]?.tier}
                   inWatchlist={watchlistSet.has(item.id)}
-                  onSelect={(picked) => {
-                    onClose();
-                    onSelectTitle(picked);
-                  }}
+                  onSelect={(picked) => onSelectTitle(picked)}
                 />
               ))}
             </div>

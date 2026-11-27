@@ -42,8 +42,8 @@ export default function App() {
   );
   const [apiKeys, setApiKeys] = useState(() => loadApiKeys());
   const [enrichmentCache, setEnrichmentCache] = useState(() => loadEnrichmentCache());
-  const [selectedId, setSelectedId] = useState(null);
-  const [selectedPerson, setSelectedPerson] = useState(null);
+  // Layered navigation stack for DetailSheet <-> PersonSheet (supports Android Back gesture!)
+  const [sheetStack, setSheetStack] = useState([]);
   const [undoStack, setUndoStack] = useState([]);
   const [toast, setToast] = useState(null);
   const [installPrompt, setInstallPrompt] = useState(null);
@@ -53,6 +53,8 @@ export default function App() {
   const tmdbPagesRef = useRef({ movie: 3, series: 3 });
   const autoExpandedRef = useRef(false);
   const toastTimerRef = useRef(null);
+  const historyDepthRef = useRef(0);
+  const suppressNextPopRef = useRef(false);
 
   const showToast = useCallback((text, withUndo = false) => {
     setToast({ text, withUndo });
@@ -537,20 +539,103 @@ export default function App() {
     setInstallPrompt(null);
   }, [installPrompt]);
 
-  const selectedItem = selectedId ? catalogMap.get(selectedId) || null : null;
+  // Sync hardware/gesture Back button (Android Galaxy S25 Ultra swipe-back) with sheetStack
+  useEffect(() => {
+    const onPopState = () => {
+      if (suppressNextPopRef.current) {
+        suppressNextPopRef.current = false;
+        return;
+      }
+      historyDepthRef.current = Math.max(0, historyDepthRef.current - 1);
+      setSheetStack((prev) => (prev.length > 0 ? prev.slice(0, -1) : prev));
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
+  const pushSheet = useCallback((entry) => {
+    setSheetStack((prev) => {
+      const top = prev[prev.length - 1];
+      if (
+        top &&
+        top.type === entry.type &&
+        (entry.type === 'title' ? top.id === entry.id : top.name === entry.name)
+      ) {
+        return prev;
+      }
+      try {
+        window.history.pushState({ smdbSheet: true }, '');
+        historyDepthRef.current += 1;
+      } catch {
+        // Ignore history restrictions
+      }
+      return [...prev.slice(-10), entry];
+    });
+  }, []);
+
+  const popSheet = useCallback(() => {
+    setSheetStack((prev) => {
+      if (prev.length === 0) return prev;
+      if (historyDepthRef.current > 0) {
+        suppressNextPopRef.current = true;
+        historyDepthRef.current -= 1;
+        window.history.back();
+      }
+      return prev.slice(0, -1);
+    });
+  }, []);
+
+  const catalogByKey = useMemo(() => {
+    const map = new Map();
+    for (const item of catalog) {
+      map.set(normalizeKey(item), item);
+    }
+    return map;
+  }, [catalog]);
+
+  // Always resolve to canonical catalog ID (fixes Matt Damon -> Interstellar live TMDB dedup mismatch!)
+  const handleSelectTitle = useCallback(
+    (item) => {
+      if (!item) return;
+      const canonical = catalogMap.get(item.id) || catalogByKey.get(normalizeKey(item));
+      if (canonical) {
+        pushSheet({ type: 'title', id: canonical.id, fallbackItem: canonical });
+        return;
+      }
+      ensureCustomTitle(item);
+      pushSheet({ type: 'title', id: item.id, fallbackItem: item });
+    },
+    [catalogMap, catalogByKey, ensureCustomTitle, pushSheet]
+  );
+
+  const handleSelectPerson = useCallback(
+    (name) => {
+      if (!name) return;
+      pushSheet({ type: 'person', name });
+    },
+    [pushSheet]
+  );
+
+  const topSheet = sheetStack.length > 0 ? sheetStack[sheetStack.length - 1] : null;
+  const prevSheet = sheetStack.length > 1 ? sheetStack[sheetStack.length - 2] : null;
+  const prevSheetLabel = useMemo(() => {
+    if (!prevSheet) return null;
+    if (prevSheet.type === 'person') return prevSheet.name;
+    const prevItem = catalogMap.get(prevSheet.id) || prevSheet.fallbackItem;
+    return prevItem?.title || 'Back';
+  }, [prevSheet, catalogMap]);
+
+  const selectedItem =
+    topSheet?.type === 'title'
+      ? catalogMap.get(topSheet.id) || topSheet.fallbackItem || null
+      : null;
+
   const selectedScore = useMemo(() => {
     if (!selectedItem) return { matchPct: 85, reason: '' };
     return scoreItem(selectedItem, profile, state.ratings);
   }, [selectedItem, profile, state.ratings]);
 
-  const handleSelectTitle = useCallback(
-    (item) => {
-      if (!item) return;
-      ensureCustomTitle(item);
-      setSelectedId(item.id);
-    },
-    [ensureCustomTitle]
-  );
+  const activePersonName = topSheet?.type === 'person' ? topSheet.name : null;
 
   const switchTab = (tab) => {
     setActiveTab(tab);
@@ -636,7 +721,7 @@ export default function App() {
             apiKeys={apiKeys}
             loadingMore={loadingMore}
             onSelectTitle={handleSelectTitle}
-            onSelectPerson={setSelectedPerson}
+            onSelectPerson={handleSelectPerson}
             onToggleWatchlist={handleToggleWatchlist}
             onAddLiveTitle={ensureCustomTitle}
             onLoadMoreFromTmdb={handleLoadMoreFromTmdb}
@@ -654,7 +739,7 @@ export default function App() {
             apiKeys={apiKeys}
             loadingMore={loadingMore}
             onSelectTitle={handleSelectTitle}
-            onSelectPerson={setSelectedPerson}
+            onSelectPerson={handleSelectPerson}
             onToggleWatchlist={handleToggleWatchlist}
             onAddLiveTitle={ensureCustomTitle}
             onLoadMoreFromTmdb={handleLoadMoreFromTmdb}
@@ -760,28 +845,30 @@ export default function App() {
       {/* Detail Bottom Sheet */}
       <DetailSheet
         item={selectedItem}
+        backLabel={prevSheetLabel}
         matchPct={selectedScore.matchPct}
         reason={selectedScore.reason}
         ratingTier={selectedItem ? state.ratings[selectedItem.id]?.tier : null}
         inWatchlist={selectedItem ? state.watchlist.includes(selectedItem.id) : false}
         apiKeys={apiKeys}
-        onClose={() => setSelectedId(null)}
+        onClose={popSheet}
         onRate={handleRate}
         onClearRating={handleClearRating}
         onToggleWatchlist={handleToggleWatchlist}
         onApplyEnrichment={handleApplyEnrichment}
-        onSelectPerson={setSelectedPerson}
+        onSelectPerson={handleSelectPerson}
       />
 
       {/* Actor / Actress / Director Filmography Sheet */}
       <PersonSheet
-        personName={selectedPerson}
+        personName={activePersonName}
+        backLabel={prevSheetLabel}
         catalog={catalog}
         ratings={state.ratings}
         watchlist={state.watchlist}
         profile={profile}
         apiKeys={apiKeys}
-        onClose={() => setSelectedPerson(null)}
+        onBack={popSheet}
         onSelectTitle={handleSelectTitle}
         onAddLiveTitles={mergeLiveTitles}
       />

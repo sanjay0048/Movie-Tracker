@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import {
   X,
+  ArrowLeft,
   Star,
   Bookmark,
   Heart,
@@ -38,6 +39,7 @@ function splitCreditNames(str = '') {
 
 export default function DetailSheet({
   item,
+  backLabel,
   matchPct,
   reason,
   ratingTier,
@@ -139,7 +141,6 @@ export default function DetailSheet({
 
   const handlePersonTap = (name) => {
     if (!name || !onSelectPerson) return;
-    onClose();
     onSelectPerson(name);
   };
 
@@ -155,12 +156,24 @@ export default function DetailSheet({
     >
       <div className="detail-sheet">
         <div className="detail-sheet__handle-row">
+          {backLabel && (
+            <button
+              type="button"
+              id="detail-back-btn"
+              className="sheet-back-btn"
+              onClick={onClose}
+              aria-label={`Back to ${backLabel}`}
+            >
+              <ArrowLeft size={15} />
+              <span>{backLabel}</span>
+            </button>
+          )}
           <div className="detail-sheet__handle" />
           <button
             type="button"
             className="icon-circle-btn detail-sheet__close"
             onClick={onClose}
-            aria-label="Close details"
+            aria-label={backLabel ? `Back to ${backLabel}` : 'Close details'}
           >
             <X size={18} />
           </button>

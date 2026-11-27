@@ -1,5 +1,5 @@
-const CACHE_NAME = 'smdb-pwa-v7';
-const IMAGE_CACHE = 'smdb-posters-v7';
+const CACHE_NAME = 'smdb-pwa-v8';
+const IMAGE_CACHE = 'smdb-posters-v8';
 
 const POSTER_HOSTS = [
   'm.media-amazon.com',
