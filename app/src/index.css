@@ -394,21 +394,21 @@ code {
 }
 
 .match-high {
-  background: rgba(16, 185, 129, 0.22);
+  background: rgba(5, 16, 12, 0.84);
   color: #6ee7b7;
-  border: 1px solid rgba(52, 211, 153, 0.35);
+  border: 1px solid rgba(52, 211, 153, 0.48);
 }
 
 .match-mid {
-  background: rgba(245, 197, 24, 0.18);
+  background: rgba(18, 14, 4, 0.84);
   color: #fde047;
-  border: 1px solid rgba(245, 197, 24, 0.32);
+  border: 1px solid rgba(245, 197, 24, 0.45);
 }
 
 .match-low {
-  background: rgba(148, 163, 184, 0.2);
+  background: rgba(10, 12, 16, 0.84);
   color: #cbd5e1;
-  border: 1px solid rgba(148, 163, 184, 0.28);
+  border: 1px solid rgba(148, 163, 184, 0.35);
 }
 
 .badge-lang {
@@ -1047,6 +1047,12 @@ code {
 
 .search-bar__input::placeholder {
   color: var(--text-muted);
+}
+
+.search-bar__input::-webkit-search-cancel-button,
+.search-bar__input::-webkit-search-decoration {
+  -webkit-appearance: none;
+  appearance: none;
 }
 
 .search-bar__clear {

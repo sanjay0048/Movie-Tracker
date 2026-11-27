@@ -37,6 +37,25 @@ const PALETTE_BY_GENRE = {
   Adventure: ['#0F1611', '#2B5238', '#E5B44A'],
 };
 
+const FREE_GENRE_MAP = {
+  action: 'Action',
+  'action & adventure': 'Action',
+  adventure: 'Adventure',
+  comedy: 'Comedy',
+  crime: 'Crime',
+  drama: 'Drama',
+  horror: 'Horror',
+  mystery: 'Mystery',
+  'sci-fi': 'Sci-Fi',
+  'sci-fi & fantasy': 'Sci-Fi',
+  'science-fiction': 'Sci-Fi',
+  suspense: 'Suspense',
+  thriller: 'Thriller',
+};
+
+// In-memory cache so fallback lookups don't fire repeatedly
+const livePosterMemo = new Map();
+
 function mapTmdbLanguage(origLang) {
   return LANG_CODE_MAP[origLang] || 'Hollywood';
 }
@@ -49,6 +68,299 @@ function mapTmdbGenres(genreIds = []) {
   }
   if (out.length === 0) out.push('Drama');
   return out.slice(0, 3);
+}
+
+function normalizeFreeGenres(rawList = []) {
+  const out = [];
+  for (const g of rawList) {
+    const key = String(g || '').toLowerCase().trim();
+    const mapped = FREE_GENRE_MAP[key];
+    if (mapped && !out.includes(mapped)) out.push(mapped);
+  }
+  if (out.length === 0) out.push('Drama');
+  return out.slice(0, 3);
+}
+
+function stripHtml(html) {
+  return String(html || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+/**
+ * Real-time zero-key CORS poster resolver (iTunes / TVMaze / Wikipedia).
+ * Used automatically if a title has no posterUrl or if a CDN image fails.
+ */
+export async function fetchFreeLivePoster(item) {
+  if (!item?.title) return null;
+  const cacheKey = `${item.type}:${item.title}:${item.year || ''}`;
+  if (livePosterMemo.has(cacheKey)) {
+    return livePosterMemo.get(cacheKey);
+  }
+
+  const resolver = (async () => {
+    try {
+      // 1. For Series: TVMaze (CORS *, instant HD official posters)
+      if (item.type === 'series') {
+        const res = await fetch(
+          `https://api.tvmaze.com/singlesearch/shows?q=${encodeURIComponent(item.title)}`
+        );
+        if (res.ok) {
+          const data = await res.json();
+          const img = data?.image?.original || data?.image?.medium;
+          if (img) return img.replace(/^http:/, 'https:');
+        }
+      }
+
+      // 2. For Movies: iTunes Search API (CORS *, official 600x900 theatrical posters)
+      if (item.type === 'movie') {
+        const res = await fetch(
+          `https://itunes.apple.com/search?term=${encodeURIComponent(
+            item.title
+          )}&media=movie&entity=movie&limit=6`
+        );
+        if (res.ok) {
+          const data = await res.json();
+          const list = Array.isArray(data.results) ? data.results : [];
+          const match =
+            list.find((r) => {
+              const yr = r.releaseDate ? parseInt(r.releaseDate.slice(0, 4), 10) : 0;
+              return !item.year || Math.abs(yr - item.year) <= 1;
+            }) || list[0];
+          if (match?.artworkUrl100) {
+            return match.artworkUrl100.replace(/100x100bb/i, '600x900bb');
+          }
+        }
+      }
+
+      // 3. Universal Fallback: Wikipedia REST Summary API (CORS *, great for Tamil/Malayalam)
+      const candidates = [
+        item.type === 'series'
+          ? `${item.title} (TV series)`
+          : `${item.title} (${item.year} film)`,
+        item.type === 'series' ? `${item.title} (web series)` : `${item.title} (film)`,
+        item.title,
+      ];
+      for (const slugTitle of candidates) {
+        const res = await fetch(
+          `https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(
+            slugTitle.replace(/\s+/g, '_')
+          )}`
+        );
+        if (!res.ok) continue;
+        const data = await res.json();
+        const thumb = data?.thumbnail?.source || data?.originalimage?.source;
+        if (thumb && !thumb.endsWith('.svg')) {
+          return thumb;
+        }
+      }
+    } catch {
+      return null;
+    }
+    return null;
+  })();
+
+  livePosterMemo.set(cacheKey, resolver);
+  return resolver;
+}
+
+/**
+ * Zero-API-key real-time search for Movies (iTunes) & Series (TVMaze)
+ * so live discovery + real posters work out of the box without any key!
+ */
+export async function searchFreeLive(query, type) {
+  if (!query || query.trim().length < 2) return [];
+  const q = query.trim();
+
+  if (type === 'series') {
+    const res = await fetch(
+      `https://api.tvmaze.com/search/shows?q=${encodeURIComponent(q)}`
+    );
+    if (!res.ok) throw new Error(`Live series search failed (HTTP ${res.status})`);
+    const rows = await res.json();
+    return (Array.isArray(rows) ? rows : [])
+      .slice(0, 12)
+      .map((row) => row.show)
+      .filter(Boolean)
+      .map((show) => {
+        const genres = normalizeFreeGenres(show.genres);
+        const langRaw = (show.language || '').toLowerCase();
+        const language =
+          langRaw === 'tamil'
+            ? 'Tamil'
+            : langRaw === 'malayalam'
+            ? 'Malayalam'
+            : 'Hollywood';
+        const year = show.premiered ? parseInt(show.premiered.slice(0, 4), 10) : 2024;
+        const score = show.rating?.average ? Number(show.rating.average.toFixed(1)) : 7.5;
+        const poster = (show.image?.original || show.image?.medium || '').replace(
+          /^http:/,
+          'https:'
+        );
+
+        return {
+          id: `live-series-${show.id}`,
+          title: show.name || 'Untitled Series',
+          type: 'series',
+          language,
+          year: Number.isNaN(year) ? 2024 : year,
+          genres,
+          seasons: 1,
+          imdb: score,
+          rt: Math.min(98, Math.max(60, Math.round(score * 10 + 7))),
+          tmdb: score,
+          imdbId: show.externals?.imdb || undefined,
+          director: show.network?.name || show.webChannel?.name || 'Live Discovery',
+          cast: [],
+          synopsis:
+            stripHtml(show.summary) ||
+            'Discovered live via TVMaze. Tap to rate or save to your SMDB Watchlist.',
+          moods: ['live-discovery', genres[0].toLowerCase()],
+          starter: false,
+          hiddenGem: score >= 7.8,
+          posterUrl: poster || null,
+          palette: PALETTE_BY_GENRE[genres[0]] || PALETTE_BY_GENRE.Drama,
+          motif: 'aperture',
+          isLiveResult: true,
+        };
+      });
+  }
+
+  // Movies via iTunes Search API (official theatrical 600x900 posters, CORS *)
+  const res = await fetch(
+    `https://itunes.apple.com/search?term=${encodeURIComponent(
+      q
+    )}&country=us&media=movie&entity=movie&limit=12`
+  );
+  let rows = [];
+  if (res.ok) {
+    const data = await res.json();
+    rows = Array.isArray(data.results) ? data.results : [];
+  }
+
+  // Fallback to India storefront or Wikipedia for Tamil/Malayalam regional titles
+  if (rows.length === 0) {
+    const resIn = await fetch(
+      `https://itunes.apple.com/search?term=${encodeURIComponent(
+        q
+      )}&country=in&media=movie&entity=movie&limit=12`
+    );
+    if (resIn.ok) {
+      const dataIn = await resIn.json();
+      rows = Array.isArray(dataIn.results) ? dataIn.results : [];
+    }
+  }
+
+  if (rows.length > 0) {
+    return rows.map((m) => {
+      const genres = normalizeFreeGenres([m.primaryGenreName]);
+      const year = m.releaseDate ? parseInt(m.releaseDate.slice(0, 4), 10) : 2024;
+      const runtimeMins = m.trackTimeMillis
+        ? Math.max(60, Math.round(m.trackTimeMillis / 60000))
+        : 124;
+      const poster = m.artworkUrl100
+        ? m.artworkUrl100.replace(/100x100bb/i, '600x900bb')
+        : null;
+
+      return {
+        id: `live-movie-${m.trackId}`,
+        title: m.trackName || 'Untitled Movie',
+        type: 'movie',
+        language: 'Hollywood',
+        year: Number.isNaN(year) ? 2024 : year,
+        genres,
+        runtimeMins,
+        imdb: 7.4,
+        rt: 82,
+        tmdb: 7.3,
+        director: m.artistName || 'Live Discovery',
+        cast: [],
+        synopsis:
+          m.longDescription ||
+          m.shortDescription ||
+          'Discovered live. Tap to rate or add to your SMDB Watchlist.',
+        moods: ['live-discovery', genres[0].toLowerCase()],
+        starter: false,
+        hiddenGem: false,
+        posterUrl: poster,
+        palette: PALETTE_BY_GENRE[genres[0]] || PALETTE_BY_GENRE.Drama,
+        motif: 'aperture',
+        isLiveResult: true,
+      };
+    });
+  }
+
+  // Keyless live fallback: Wikipedia film search with official theatrical posters (pilicense=any, CORS *)
+  const wikiRes = await fetch(
+    `https://en.wikipedia.org/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent(
+      `${q} film`
+    )}&gsrlimit=10&prop=pageimages|extracts&piprop=thumbnail&pithumbsize=500&pilicense=any&exintro=1&explaintext=1&exsentences=2&format=json&origin=*`
+  );
+  if (!wikiRes.ok) return [];
+  const wikiData = await wikiRes.json();
+  const pages = Object.values(wikiData?.query?.pages || {}).sort(
+    (a, b) => (a.index || 99) - (b.index || 99)
+  );
+  return pages
+    .filter((p) => {
+      const ext = (p.extract || '').toLowerCase();
+      return (
+        p.thumbnail?.source &&
+        !p.thumbnail.source.endsWith('.svg') &&
+        (ext.includes('film') || ext.includes('movie') || ext.includes('directed by'))
+      );
+    })
+    .slice(0, 8)
+    .map((p) => {
+      const cleanTitle = p.title.replace(/\s*\([^)]*film[^)]*\)\s*$/i, '').trim();
+      const extract = p.extract || '';
+      const yearMatch = extract.match(/\b(19|20)\d{2}\b/);
+      const dirMatch = extract.match(/directed by ([A-Z][a-zA-Z.\-'\s]{2,34}?)(?:,| and | from |\.|\()/);
+      const lower = extract.toLowerCase();
+      const language = lower.includes('tamil')
+        ? 'Tamil'
+        : lower.includes('malayalam')
+        ? 'Malayalam'
+        : 'Hollywood';
+      const detectedGenres = [];
+      for (const [kw, g] of [
+        ['thriller', 'Thriller'],
+        ['suspense', 'Suspense'],
+        ['action', 'Action'],
+        ['mystery', 'Mystery'],
+        ['crime', 'Crime'],
+        ['science fiction', 'Sci-Fi'],
+        ['sci-fi', 'Sci-Fi'],
+        ['horror', 'Horror'],
+        ['comedy', 'Comedy'],
+        ['adventure', 'Adventure'],
+        ['drama', 'Drama'],
+      ]) {
+        if (lower.includes(kw) && !detectedGenres.includes(g)) detectedGenres.push(g);
+      }
+      if (detectedGenres.length === 0) detectedGenres.push('Drama');
+
+      return {
+        id: `live-wiki-${p.pageid}`,
+        title: cleanTitle,
+        type: 'movie',
+        language,
+        year: yearMatch ? parseInt(yearMatch[0], 10) : 2024,
+        genres: detectedGenres.slice(0, 3),
+        runtimeMins: 132,
+        imdb: 7.5,
+        rt: 84,
+        tmdb: 7.4,
+        director: dirMatch ? dirMatch[1].trim() : 'Live Discovery',
+        cast: [],
+        synopsis: extract || 'Discovered live. Tap to rate or save to your Watchlist.',
+        moods: ['live-discovery', detectedGenres[0].toLowerCase()],
+        starter: false,
+        hiddenGem: false,
+        posterUrl: p.thumbnail.source,
+        palette: PALETTE_BY_GENRE[detectedGenres[0]] || PALETTE_BY_GENRE.Drama,
+        motif: 'aperture',
+        isLiveResult: true,
+      };
+    });
 }
 
 /**
@@ -102,7 +414,7 @@ export async function fetchTmdbForItem(item, tmdbKey) {
 
     return {
       tmdbId: match.id,
-      posterUrl: match.poster_path ? `${TMDB_IMG_W500}${match.poster_path}` : null,
+      posterUrl: match.poster_path ? `${TMDB_IMG_W500}${match.poster_path}` : item.posterUrl || null,
       backdropUrl: match.backdrop_path ? `${TMDB_IMG_W780}${match.backdrop_path}` : null,
       tmdb: match.vote_average ? Number(match.vote_average.toFixed(1)) : item.tmdb,
       syncedAt: Date.now(),
@@ -142,6 +454,9 @@ export async function fetchOmdbForItem(item, omdbKey) {
     if (!Number.isNaN(imdbVal) && imdbVal > 0) patch.imdb = Number(imdbVal.toFixed(1));
     if (!Number.isNaN(rtVal) && rtVal > 0) patch.rt = rtVal;
     if (data.imdbID) patch.imdbId = data.imdbID;
+    if (data.Poster && data.Poster.startsWith('http')) {
+      patch.posterUrl = data.Poster;
+    }
     if (data.Runtime && item.type === 'movie') {
       const m = parseInt(data.Runtime, 10);
       if (!Number.isNaN(m) && m > 20) patch.runtimeMins = m;
@@ -260,7 +575,7 @@ export async function syncCatalogEnrichment(catalog, existingCache, { tmdbKey, o
   const nextCache = { ...existingCache };
   const targets = catalog.filter((item) => {
     const cached = nextCache[item.id];
-    const needsTmdb = tmdbKey && !cached?.posterUrl;
+    const needsTmdb = tmdbKey && !cached?.syncedAt;
     const needsOmdb = omdbKey && !cached?.omdbSyncedAt;
     return needsTmdb || needsOmdb;
   });
@@ -280,7 +595,7 @@ export async function syncCatalogEnrichment(catalog, existingCache, { tmdbKey, o
       const item = targets[currentIdx];
       const patch = { ...(nextCache[item.id] || {}) };
 
-      if (tmdbKey && !patch.posterUrl) {
+      if (tmdbKey && !patch.syncedAt) {
         const tmdbData = await fetchTmdbForItem(item, tmdbKey);
         if (tmdbData) Object.assign(patch, tmdbData);
       }

@@ -15,7 +15,7 @@ import {
   formatRuntimeOrSeasons,
   scoreItem,
 } from '../engine/tasteEngine';
-import { searchTmdbLive } from '../services/liveApis';
+import { searchFreeLive, searchTmdbLive } from '../services/liveApis';
 import CinemaPoster from './CinemaPoster';
 import TitleCard from './TitleCard';
 
@@ -78,24 +78,27 @@ export default function DiscoverTab({
 
   const handleLiveSearch = async (e) => {
     e?.preventDefault();
-    if (!apiKeys?.tmdbKey || query.trim().length < 2) return;
+    if (query.trim().length < 2) return;
     setLiveLoading(true);
     setLiveError('');
     try {
-      const results = await searchTmdbLive(query, mediaType, apiKeys.tmdbKey);
+      const results = apiKeys?.tmdbKey
+        ? await searchTmdbLive(query, mediaType, apiKeys.tmdbKey)
+        : await searchFreeLive(query, mediaType);
       const existingIds = new Set(catalog.map((c) => c.id));
+      const existingTitles = new Set(catalog.map((c) => c.title.toLowerCase()));
       const enriched = results
-        .filter((r) => !existingIds.has(r.id))
+        .filter((r) => !existingIds.has(r.id) && !existingTitles.has(r.title.toLowerCase()))
         .map((r) => {
           const { matchPct, reason } = scoreItem(r, profile, ratings);
           return { ...r, matchPct, reason };
         });
       setLiveResults(enriched);
       if (enriched.length === 0) {
-        setLiveError('No additional live TMDB titles found for that query.');
+        setLiveError('No additional live titles found for that query.');
       }
     } catch (err) {
-      setLiveError(err.message || 'TMDB live search failed.');
+      setLiveError(err.message || 'Live search failed.');
     } finally {
       setLiveLoading(false);
     }
@@ -129,11 +132,7 @@ export default function DiscoverTab({
             type="search"
             id={`search-${mediaType}`}
             className="search-bar__input"
-            placeholder={
-              apiKeys?.tmdbKey
-                ? `Search ${headingLabel.toLowerCase()} or hit Enter for live TMDB...`
-                : `Search ${headingLabel.toLowerCase()}, directors, cast...`
-            }
+            placeholder={`Search ${headingLabel.toLowerCase()} or hit Enter for live search...`}
             value={query}
             onChange={(e) => {
               setQuery(e.target.value);
@@ -153,15 +152,15 @@ export default function DiscoverTab({
               <X size={15} />
             </button>
           )}
-          {apiKeys?.tmdbKey && query.trim().length >= 2 && (
+          {query.trim().length >= 2 && (
             <button
               type="submit"
               className="search-bar__tmdb-btn"
               disabled={liveLoading}
-              title="Search live TMDB"
+              title={apiKeys?.tmdbKey ? 'Search live TMDB' : 'Live worldwide search'}
             >
               {liveLoading ? <Loader2 size={14} className="spin" /> : <Globe size={14} />}
-              <span>TMDB</span>
+              <span>{apiKeys?.tmdbKey ? 'TMDB' : 'Live'}</span>
             </button>
           )}
         </form>
@@ -230,17 +229,13 @@ export default function DiscoverTab({
           ) : (
             <div className="search-empty-inline">
               No built-in {headingLabel.toLowerCase()} matched “{query}”.
-              {apiKeys?.tmdbKey ? (
-                <button
-                  type="button"
-                  className="inline-link-btn"
-                  onClick={handleLiveSearch}
-                >
-                  Search live on TMDB →
-                </button>
-              ) : (
-                <span> Add a free TMDB key in Profile to search worldwide titles.</span>
-              )}
+              <button
+                type="button"
+                className="inline-link-btn"
+                onClick={handleLiveSearch}
+              >
+                Search live online →
+              </button>
             </div>
           )}
 
@@ -250,7 +245,7 @@ export default function DiscoverTab({
             <div className="live-results-section">
               <div className="shelf-head">
                 <h2>
-                  Live TMDB Results <span>({liveResults.length})</span>
+                  Live Results <span>({liveResults.length})</span>
                 </h2>
                 <span className="shelf-sub">Tap any title to inspect, rate, or save to SMDB</span>
               </div>

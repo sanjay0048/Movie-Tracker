@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { fetchFreeLivePoster } from '../services/liveApis';
 
 function hashStr(str = '') {
   let h = 2166136261;
@@ -115,22 +116,47 @@ function renderMotif(motif, accent, mid, seed) {
 }
 
 export default function CinemaPoster({ item, className = '', variant = 'card' }) {
+  const [resolvedUrl, setResolvedUrl] = useState(item?.posterUrl || null);
   const [imgFailed, setImgFailed] = useState(false);
   const [imgLoaded, setImgLoaded] = useState(false);
+  const [triedFallback, setTriedFallback] = useState(false);
 
-  const posterUrl = item?.posterUrl;
-  const showImage = Boolean(posterUrl) && !imgFailed;
+  React.useEffect(() => {
+    setResolvedUrl(item?.posterUrl || null);
+    setImgFailed(false);
+    setImgLoaded(false);
+    setTriedFallback(false);
+  }, [item?.id, item?.posterUrl]);
+
+  // Real-time keyless poster lookup if missing or primary URL failed
+  React.useEffect(() => {
+    if (resolvedUrl && !imgFailed) return;
+    if (triedFallback || !item?.title) return;
+    let cancelled = false;
+    setTriedFallback(true);
+    fetchFreeLivePoster(item).then((url) => {
+      if (!cancelled && url) {
+        setResolvedUrl(url);
+        setImgFailed(false);
+        setImgLoaded(false);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [resolvedUrl, imgFailed, triedFallback, item]);
+
+  const showImage = Boolean(resolvedUrl) && !imgFailed;
 
   const palette = item?.palette || ['#121216', '#323645', '#F5C518'];
   const [dark, mid, accent] = palette;
   const seed = hashStr(item?.id || item?.title || 'smdb');
   const gradId = `pg-${seed}`;
   const titleLines = splitTitle(item?.title || '', variant === 'hero' ? 18 : 14);
-  const firstGenre = (item?.genres || [])[0] || '';
 
   return (
     <div className={`cinema-poster ${className}`}>
-      {/* Always-available bespoke art-directed cinema poster SVG */}
+      {/* Always-available bespoke art-directed cinema poster SVG (instant placeholder & offline fallback) */}
       <svg
         className="cinema-poster-svg"
         viewBox="0 0 200 300"
@@ -210,13 +236,14 @@ export default function CinemaPoster({ item, className = '', variant = 'card' })
         )}
       </svg>
 
-      {/* Live HD TMDB Poster overlay when available */}
+      {/* Official Real-Time HD Poster Overlay */}
       {showImage && (
         <img
-          src={posterUrl}
+          src={resolvedUrl}
           alt={`${item.title} poster`}
-          loading="lazy"
+          loading={variant === 'stack' || variant === 'hero' ? 'eager' : 'lazy'}
           decoding="async"
+          referrerPolicy="no-referrer"
           className={`cinema-poster-img ${imgLoaded ? 'is-loaded' : ''}`}
           onLoad={() => setImgLoaded(true)}
           onError={() => setImgFailed(true)}

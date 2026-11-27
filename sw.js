@@ -1,5 +1,13 @@
-const CACHE_NAME = 'smdb-pwa-v1';
-const IMAGE_CACHE = 'smdb-posters-v1';
+const CACHE_NAME = 'smdb-pwa-v2';
+const IMAGE_CACHE = 'smdb-posters-v2';
+
+const POSTER_HOSTS = [
+  'm.media-amazon.com',
+  'image.tmdb.org',
+  'mzstatic.com',
+  'static.tvmaze.com',
+  'upload.wikimedia.org',
+];
 
 const APP_SHELL = [
   './',
@@ -42,10 +50,13 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(request.url);
 
-  // Live API requests (TMDB/OMDb JSON): network-first, no stale API poison
+  // Live API requests (TMDB/OMDb/iTunes/TVMaze/Wikipedia JSON): network-first
   if (
     url.hostname.includes('api.themoviedb.org') ||
-    url.hostname.includes('omdbapi.com')
+    url.hostname.includes('omdbapi.com') ||
+    url.hostname.includes('itunes.apple.com') ||
+    url.hostname.includes('api.tvmaze.com') ||
+    url.hostname.includes('en.wikipedia.org')
   ) {
     event.respondWith(
       fetch(request).catch(() =>
@@ -58,14 +69,14 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // TMDB HD posters: cache-first with background refresh
-  if (url.hostname.includes('image.tmdb.org')) {
+  // Real-time HD posters across CDNs: cache-first with background refresh
+  if (POSTER_HOSTS.some((h) => url.hostname.includes(h))) {
     event.respondWith(
       caches.open(IMAGE_CACHE).then((cache) =>
         cache.match(request).then((cached) => {
           const networkPromise = fetch(request)
             .then((response) => {
-              if (response && response.ok) {
+              if (response && (response.ok || response.type === 'opaque')) {
                 cache.put(request, response.clone());
               }
               return response;
