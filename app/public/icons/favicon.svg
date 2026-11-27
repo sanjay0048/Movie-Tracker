@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="goldBg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FFD43B"/>
+      <stop offset="52%" stop-color="#F5C518"/>
+      <stop offset="100%" stop-color="#DFAD00"/>
+    </linearGradient>
+    <linearGradient id="innerShine" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.32"/>
+      <stop offset="18%" stop-color="#FFFFFF" stop-opacity="0.0"/>
+    </linearGradient>
+    <clipPath id="badgeClip">
+      <rect x="0" y="0" width="512" height="512" rx="104" ry="104"/>
+    </clipPath>
+  </defs>
+  <g clip-path="url(#badgeClip)">
+    <rect x="0" y="0" width="512" height="512" fill="url(#goldBg)"/>
+    <rect x="0" y="0" width="512" height="512" fill="url(#innerShine)"/>
+    <rect x="18" y="18" width="476" height="476" rx="90" ry="90" fill="none" stroke="#000000" stroke-opacity="0.12" stroke-width="5"/>
+    <!-- Bold condensed SMDB wordmark centered optically -->
+    <g fill="#0A0A0C" transform="translate(0, 8)">
+      <!-- S (x: 56..138, y: 152..344) -->
+      <path d="M137 204 L103 204 L103 191 C103 183 101 179 96 179 C91 179 89 183 89 190 C89 199 93 204 106 214 L119 224 C135 236 141 250 141 278 C141 321 124 344 96 344 C68 344 53 324 53 283 L53 272 L87 272 L87 288 C87 298 90 302 96 302 C102 302 105 297 105 286 C105 273 101 267 88 257 L74 246 C59 234 54 221 54 195 C54 160 70 142 96 142 C123 142 137 160 137 195 Z"/>
+      <!-- M (x: 153..261, y: 145..341) -->
+      <path d="M153 145 L193 145 L207 244 L221 145 L261 145 L261 341 L229 341 L229 216 L216 341 L198 341 L185 216 L185 341 L153 341 Z"/>
+      <!-- D (x: 277..364, y: 145..341) -->
+      <path fill-rule="evenodd" d="M277 145 L322 145 C351 145 365 162 365 202 L365 284 C365 324 351 341 322 341 L277 341 Z M312 181 L312 305 L320 305 C327 305 330 300 330 286 L330 200 C330 186 327 181 320 181 Z"/>
+      <!-- B (x: 379..462, y: 145..341) -->
+      <path fill-rule="evenodd" d="M379 145 L425 145 C450 145 462 159 462 190 C462 214 456 227 443 235 C458 243 465 258 465 286 C465 324 451 341 423 341 L379 341 Z M414 179 L414 221 L420 221 C426 221 429 216 429 200 C429 184 426 179 420 179 Z M414 253 L414 307 L421 307 C428 307 431 301 431 281 C431 260 428 253 421 253 Z"/>
+    </g>
+    <!-- Crisp cinema sprocket accent strip under SMDB -->
+    <g transform="">
+      <rect x="56" y="378" width="400" height="10" rx="5" fill="#0A0A0C" fill-opacity="0.88"/>
+    </g>
+  </g>
+</svg>

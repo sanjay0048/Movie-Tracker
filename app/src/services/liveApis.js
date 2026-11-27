@@ -1,0 +1,304 @@
+const TMDB_BASE = 'https://api.themoviedb.org/3';
+const TMDB_IMG_W500 = 'https://image.tmdb.org/t/p/w500';
+const TMDB_IMG_W780 = 'https://image.tmdb.org/t/p/w780';
+
+const TMDB_GENRE_MAP = {
+  28: 'Action',
+  10759: 'Action',
+  12: 'Adventure',
+  35: 'Comedy',
+  80: 'Crime',
+  18: 'Drama',
+  27: 'Horror',
+  9648: 'Mystery',
+  878: 'Sci-Fi',
+  10765: 'Sci-Fi',
+  53: 'Thriller',
+  10752: 'Action',
+  99: 'Drama',
+};
+
+const LANG_CODE_MAP = {
+  ta: 'Tamil',
+  ml: 'Malayalam',
+  en: 'Hollywood',
+};
+
+const PALETTE_BY_GENRE = {
+  Thriller: ['#120E10', '#4A1F28', '#E5B44A'],
+  Suspense: ['#0F1317', '#2B3E4C', '#D8A24A'],
+  Action: ['#18100A', '#6E3216', '#F5C518'],
+  Mystery: ['#101418', '#263D52', '#E0B252'],
+  Crime: ['#13100E', '#4D2B22', '#D99B43'],
+  'Sci-Fi': ['#0D161E', '#1F4B66', '#48A9A6'],
+  Drama: ['#16120E', '#573B23', '#E8BD5C'],
+  Comedy: ['#18130B', '#6B481A', '#F5C518'],
+  Horror: ['#110C0D', '#4A191E', '#C96643'],
+  Adventure: ['#0F1611', '#2B5238', '#E5B44A'],
+};
+
+function mapTmdbLanguage(origLang) {
+  return LANG_CODE_MAP[origLang] || 'Hollywood';
+}
+
+function mapTmdbGenres(genreIds = []) {
+  const out = [];
+  for (const gid of genreIds) {
+    const mapped = TMDB_GENRE_MAP[gid];
+    if (mapped && !out.includes(mapped)) out.push(mapped);
+  }
+  if (out.length === 0) out.push('Drama');
+  return out.slice(0, 3);
+}
+
+/**
+ * Fetches HD poster, backdrop, and live TMDB rating for a single catalog item.
+ */
+export async function fetchTmdbForItem(item, tmdbKey) {
+  if (!tmdbKey) return null;
+
+  try {
+    let match = null;
+    const isSeries = item.type === 'series';
+
+    // 1. Prefer exact IMDb ID lookup if available
+    if (item.imdbId) {
+      const findRes = await fetch(
+        `${TMDB_BASE}/find/${encodeURIComponent(item.imdbId)}?api_key=${encodeURIComponent(
+          tmdbKey
+        )}&external_source=imdb_id`
+      );
+      if (findRes.ok) {
+        const findData = await findRes.json();
+        const list = isSeries ? findData.tv_results : findData.movie_results;
+        if (Array.isArray(list) && list.length > 0) {
+          match = list[0];
+        }
+      }
+    }
+
+    // 2. Fallback to title + year search
+    if (!match) {
+      const endpoint = isSeries ? 'search/tv' : 'search/movie';
+      const yearParam = item.year
+        ? isSeries
+          ? `&first_air_date_year=${item.year}`
+          : `&year=${item.year}`
+        : '';
+      const res = await fetch(
+        `${TMDB_BASE}/${endpoint}?api_key=${encodeURIComponent(
+          tmdbKey
+        )}&query=${encodeURIComponent(item.title)}${yearParam}`
+      );
+      if (res.ok) {
+        const data = await res.json();
+        if (Array.isArray(data.results) && data.results.length > 0) {
+          match = data.results[0];
+        }
+      }
+    }
+
+    if (!match) return null;
+
+    return {
+      tmdbId: match.id,
+      posterUrl: match.poster_path ? `${TMDB_IMG_W500}${match.poster_path}` : null,
+      backdropUrl: match.backdrop_path ? `${TMDB_IMG_W780}${match.backdrop_path}` : null,
+      tmdb: match.vote_average ? Number(match.vote_average.toFixed(1)) : item.tmdb,
+      syncedAt: Date.now(),
+    };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Fetches live IMDb and Rotten Tomatoes scores from OMDb.
+ */
+export async function fetchOmdbForItem(item, omdbKey) {
+  if (!omdbKey) return null;
+
+  try {
+    const query = item.imdbId
+      ? `i=${encodeURIComponent(item.imdbId)}`
+      : `t=${encodeURIComponent(item.title)}${item.year ? `&y=${item.year}` : ''}&type=${
+          item.type === 'series' ? 'series' : 'movie'
+        }`;
+
+    const res = await fetch(
+      `https://www.omdbapi.com/?apikey=${encodeURIComponent(omdbKey)}&${query}`
+    );
+    if (!res.ok) return null;
+    const data = await res.json();
+    if (data.Response === 'False') return null;
+
+    const imdbVal = parseFloat(data.imdbRating);
+    const rtObj = Array.isArray(data.Ratings)
+      ? data.Ratings.find((r) => r.Source === 'Rotten Tomatoes')
+      : null;
+    const rtVal = rtObj ? parseInt(rtObj.Value.replace('%', ''), 10) : NaN;
+
+    const patch = { omdbSyncedAt: Date.now() };
+    if (!Number.isNaN(imdbVal) && imdbVal > 0) patch.imdb = Number(imdbVal.toFixed(1));
+    if (!Number.isNaN(rtVal) && rtVal > 0) patch.rt = rtVal;
+    if (data.imdbID) patch.imdbId = data.imdbID;
+    if (data.Runtime && item.type === 'movie') {
+      const m = parseInt(data.Runtime, 10);
+      if (!Number.isNaN(m) && m > 20) patch.runtimeMins = m;
+    }
+    if (data.totalSeasons && item.type === 'series') {
+      const s = parseInt(data.totalSeasons, 10);
+      if (!Number.isNaN(s) && s > 0) patch.seasons = s;
+    }
+    return patch;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Live search on TMDB for Movies or Series, returning SMDB-ready title objects.
+ */
+export async function searchTmdbLive(query, type, tmdbKey) {
+  if (!tmdbKey || !query || query.trim().length < 2) return [];
+
+  const isSeries = type === 'series';
+  const endpoint = isSeries ? 'search/tv' : 'search/movie';
+
+  const res = await fetch(
+    `${TMDB_BASE}/${endpoint}?api_key=${encodeURIComponent(
+      tmdbKey
+    )}&query=${encodeURIComponent(query.trim())}&include_adult=false`
+  );
+
+  if (!res.ok) {
+    throw new Error(`TMDB search failed (HTTP ${res.status})`);
+  }
+
+  const data = await res.json();
+  const results = Array.isArray(data.results) ? data.results.slice(0, 12) : [];
+
+  return results.map((r) => {
+    const genres = mapTmdbGenres(r.genre_ids);
+    const title = isSeries ? r.name || r.original_name : r.title || r.original_title;
+    const dateStr = isSeries ? r.first_air_date : r.release_date;
+    const year = dateStr ? parseInt(dateStr.slice(0, 4), 10) : new Date().getFullYear();
+    const tmdbScore = r.vote_average ? Number(r.vote_average.toFixed(1)) : 7.0;
+    const estImdb = Number(Math.min(9.4, Math.max(5.5, tmdbScore + 0.1)).toFixed(1));
+    const estRt = Math.min(98, Math.max(55, Math.round(tmdbScore * 10 + 8)));
+
+    return {
+      id: `tmdb-${type}-${r.id}`,
+      tmdbId: r.id,
+      title: title || 'Untitled',
+      type,
+      language: mapTmdbLanguage(r.original_language),
+      year: Number.isNaN(year) ? 2024 : year,
+      genres,
+      runtimeMins: isSeries ? undefined : 128,
+      seasons: isSeries ? 1 : undefined,
+      imdb: estImdb,
+      rt: estRt,
+      tmdb: tmdbScore,
+      director: 'Live TMDB Discovery',
+      cast: [],
+      synopsis:
+        r.overview && r.overview.trim().length > 0
+          ? r.overview
+          : 'Discovered live via TMDB. Tap OMDb refresh or rate to add to your Taste DNA.',
+      moods: ['live-discovery', genres[0].toLowerCase()],
+      starter: false,
+      hiddenGem: tmdbScore >= 7.5 && (r.popularity || 0) < 30,
+      posterUrl: r.poster_path ? `${TMDB_IMG_W500}${r.poster_path}` : null,
+      backdropUrl: r.backdrop_path ? `${TMDB_IMG_W780}${r.backdrop_path}` : null,
+      palette: PALETTE_BY_GENRE[genres[0]] || PALETTE_BY_GENRE.Drama,
+      motif: 'aperture',
+      isLiveResult: true,
+    };
+  });
+}
+
+/**
+ * Verifies a TMDB v3 API key quickly.
+ */
+export async function testTmdbKey(tmdbKey) {
+  if (!tmdbKey) return { ok: false, message: 'Enter a TMDB v3 API key first.' };
+  try {
+    const res = await fetch(
+      `${TMDB_BASE}/configuration?api_key=${encodeURIComponent(tmdbKey.trim())}`
+    );
+    if (res.ok) return { ok: true, message: 'TMDB key verified! Ready for HD posters & live search.' };
+    return { ok: false, message: `TMDB returned HTTP ${res.status}. Check your v3 API key.` };
+  } catch {
+    return { ok: false, message: 'Network error reaching TMDB.' };
+  }
+}
+
+/**
+ * Verifies an OMDb API key quickly.
+ */
+export async function testOmdbKey(omdbKey) {
+  if (!omdbKey) return { ok: false, message: 'Enter an OMDb API key first.' };
+  try {
+    const res = await fetch(
+      `https://www.omdbapi.com/?apikey=${encodeURIComponent(omdbKey.trim())}&i=tt1375666`
+    );
+    const data = await res.json();
+    if (data && data.Response === 'True') {
+      return { ok: true, message: 'OMDb key verified! Live IMDb & Rotten Tomatoes scores enabled.' };
+    }
+    return { ok: false, message: data?.Error || 'Invalid OMDb key.' };
+  } catch {
+    return { ok: false, message: 'Network error reaching OMDb.' };
+  }
+}
+
+/**
+ * Batch syncs HD posters (TMDB) and/or live IMDb/RT scores (OMDb) with gentle concurrency.
+ */
+export async function syncCatalogEnrichment(catalog, existingCache, { tmdbKey, omdbKey }, onProgress) {
+  const nextCache = { ...existingCache };
+  const targets = catalog.filter((item) => {
+    const cached = nextCache[item.id];
+    const needsTmdb = tmdbKey && !cached?.posterUrl;
+    const needsOmdb = omdbKey && !cached?.omdbSyncedAt;
+    return needsTmdb || needsOmdb;
+  });
+
+  if (targets.length === 0) {
+    onProgress?.(1, 1, 'All catalog titles are already synced.');
+    return nextCache;
+  }
+
+  let completed = 0;
+  const concurrency = 4;
+  let index = 0;
+
+  async function worker() {
+    while (index < targets.length) {
+      const currentIdx = index++;
+      const item = targets[currentIdx];
+      const patch = { ...(nextCache[item.id] || {}) };
+
+      if (tmdbKey && !patch.posterUrl) {
+        const tmdbData = await fetchTmdbForItem(item, tmdbKey);
+        if (tmdbData) Object.assign(patch, tmdbData);
+      }
+
+      if (omdbKey && !patch.omdbSyncedAt) {
+        const omdbData = await fetchOmdbForItem(item, omdbKey);
+        if (omdbData) Object.assign(patch, omdbData);
+      }
+
+      if (Object.keys(patch).length > 0) {
+        nextCache[item.id] = patch;
+      }
+
+      completed += 1;
+      onProgress?.(completed, targets.length, `Synced ${completed} / ${targets.length} titles...`);
+    }
+  }
+
+  await Promise.all(Array.from({ length: Math.min(concurrency, targets.length) }, worker));
+  return nextCache;
+}

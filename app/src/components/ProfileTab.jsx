@@ -1,0 +1,532 @@
+import React, { useMemo, useRef, useState } from 'react';
+import {
+  Dna,
+  Download,
+  Upload,
+  KeyRound,
+  RefreshCw,
+  CheckCircle2,
+  AlertCircle,
+  Trash2,
+  Bookmark,
+  Heart,
+  ThumbsUp,
+  Minus,
+  ThumbsDown,
+  Smartphone,
+  Star,
+} from 'lucide-react';
+import { GENRES } from '../data/catalog';
+import { formatRuntimeOrSeasons, scoreItem } from '../engine/tasteEngine';
+import {
+  syncCatalogEnrichment,
+  testOmdbKey,
+  testTmdbKey,
+} from '../services/liveApis';
+import CinemaPoster from './CinemaPoster';
+
+const HISTORY_FILTERS = [
+  { id: 'all', label: 'All Rated' },
+  { id: 'loved', label: 'Loved' },
+  { id: 'liked', label: 'Liked' },
+  { id: 'okayish', label: 'Okayish' },
+  { id: 'disliked', label: 'Disliked' },
+  { id: 'watchlist', label: 'Watchlist' },
+];
+
+export default function ProfileTab({
+  catalog,
+  ratings,
+  watchlist,
+  profile,
+  apiKeys,
+  enrichmentCache,
+  installPrompt,
+  isStandalone,
+  onSaveApiKeys,
+  onBatchEnrichment,
+  onExportBackup,
+  onImportBackup,
+  onResetAll,
+  onSelectTitle,
+  onTriggerInstall,
+}) {
+  const [historyFilter, setHistoryFilter] = useState('all');
+  const [tmdbInput, setTmdbInput] = useState(apiKeys.tmdbKey || '');
+  const [omdbInput, setOmdbInput] = useState(apiKeys.omdbKey || '');
+  const [keyStatus, setKeyStatus] = useState({ type: '', message: '' });
+  const [syncState, setSyncState] = useState({ running: false, pct: 0, text: '' });
+  const [confirmReset, setConfirmReset] = useState(false);
+  const fileInputRef = useRef(null);
+
+  const catalogMap = useMemo(() => new Map(catalog.map((c) => [c.id, c])), [catalog]);
+
+  // Cached HD poster count
+  const syncedPosterCount = useMemo(
+    () => Object.values(enrichmentCache || {}).filter((e) => Boolean(e?.posterUrl)).length,
+    [enrichmentCache]
+  );
+
+  // History / Watchlist list
+  const displayedList = useMemo(() => {
+    if (historyFilter === 'watchlist') {
+      return watchlist
+        .map((id) => catalogMap.get(id))
+        .filter(Boolean)
+        .map((item) => ({
+          item,
+          tier: ratings[item.id]?.tier || null,
+          ...scoreItem(item, profile, ratings),
+        }));
+    }
+
+    return profile.ratedItems
+      .filter((r) => historyFilter === 'all' || r.tier === historyFilter)
+      .sort((a, b) => (b.ratedAt || 0) - (a.ratedAt || 0))
+      .map((r) => ({
+        item: r.item,
+        tier: r.tier,
+        ...scoreItem(r.item, profile, ratings),
+      }));
+  }, [historyFilter, watchlist, catalogMap, profile, ratings]);
+
+  const handleSaveKeys = async () => {
+    const cleaned = { tmdbKey: tmdbInput.trim(), omdbKey: omdbInput.trim() };
+    onSaveApiKeys(cleaned);
+    setKeyStatus({ type: 'ok', message: 'API keys saved locally on this device.' });
+  };
+
+  const handleTestKeys = async () => {
+    const tKey = tmdbInput.trim();
+    const oKey = omdbInput.trim();
+    onSaveApiKeys({ tmdbKey: tKey, omdbKey: oKey });
+
+    if (!tKey && !oKey) {
+      setKeyStatus({ type: 'err', message: 'Enter at least one API key (TMDB or OMDb) to verify.' });
+      return;
+    }
+
+    setKeyStatus({ type: 'info', message: 'Testing API keys...' });
+    const msgs = [];
+    let allOk = true;
+
+    if (tKey) {
+      const res = await testTmdbKey(tKey);
+      msgs.push(res.message);
+      if (!res.ok) allOk = false;
+    }
+    if (oKey) {
+      const res = await testOmdbKey(oKey);
+      msgs.push(res.message);
+      if (!res.ok) allOk = false;
+    }
+
+    setKeyStatus({ type: allOk ? 'ok' : 'err', message: msgs.join(' ') });
+  };
+
+  const handleSyncCatalog = async () => {
+    const tKey = tmdbInput.trim();
+    const oKey = omdbInput.trim();
+    if (!tKey && !oKey) {
+      setKeyStatus({
+        type: 'err',
+        message: 'Add a free TMDB key (for HD posters) or OMDb key (for live IMDb/RT) first.',
+      });
+      return;
+    }
+    onSaveApiKeys({ tmdbKey: tKey, omdbKey: oKey });
+    setSyncState({ running: true, pct: 4, text: 'Starting live sync...' });
+    try {
+      const updated = await syncCatalogEnrichment(
+        catalog,
+        enrichmentCache,
+        { tmdbKey: tKey, omdbKey: oKey },
+        (done, total, msg) => {
+          setSyncState({
+            running: true,
+            pct: Math.round((done / Math.max(1, total)) * 100),
+            text: msg,
+          });
+        }
+      );
+      onBatchEnrichment(updated);
+      setSyncState({
+        running: false,
+        pct: 100,
+        text: 'Sync complete! Posters & scores cached offline.',
+      });
+    } catch {
+      setSyncState({ running: false, pct: 0, text: 'Sync interrupted. Try again when online.' });
+    }
+  };
+
+  const handleFileChange = (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        onImportBackup(String(reader.result || ''));
+        setKeyStatus({ type: 'ok', message: 'Backup imported successfully!' });
+      } catch (err) {
+        setKeyStatus({ type: 'err', message: err.message || 'Invalid JSON backup file.' });
+      }
+    };
+    reader.readAsText(file);
+    e.target.value = '';
+  };
+
+  // Top 6 genres for visual bar chart
+  const topGenreBars = useMemo(() => {
+    const maxScore = Math.max(
+      1,
+      ...GENRES.map((g) => Math.abs(profile.genreScores[g] || 0))
+    );
+    return profile.rankedGenres.slice(0, 7).map((g) => {
+      const raw = profile.genreScores[g] || 0;
+      const pct = Math.round((Math.max(0, raw) / maxScore) * 100);
+      return { genre: g, raw, pct, count: profile.genreCounts[g] || 0 };
+    });
+  }, [profile]);
+
+  const langTotal = Math.max(
+    1,
+    (profile.langCounts.Hollywood || 0) +
+      (profile.langCounts.Tamil || 0) +
+      (profile.langCounts.Malayalam || 0)
+  );
+
+  return (
+    <section className="tab-view profile-tab" aria-label="Taste DNA and Settings">
+      <div className="discover-top__head">
+        <h1 className="page-heading">Profile &amp; Taste DNA</h1>
+        {isStandalone ? (
+          <span className="pwa-pill pwa-pill--installed">
+            <Smartphone size={12} />
+            <span>Installed PWA</span>
+          </span>
+        ) : installPrompt ? (
+          <button type="button" className="pwa-pill pwa-pill--install" onClick={onTriggerInstall}>
+            <Smartphone size={12} />
+            <span>Install SMDB</span>
+          </button>
+        ) : null}
+      </div>
+
+      {/* ==================== TASTE DNA HERO CARD ==================== */}
+      <div className="dna-card">
+        <div className="dna-card__head">
+          <div className="dna-badge">
+            <Dna size={16} />
+          </div>
+          <div>
+            <div className="dna-eyebrow">YOUR CINEMA PERSONA</div>
+            <h2 className="dna-persona">{profile.persona.title}</h2>
+          </div>
+        </div>
+        <p className="dna-subtitle">{profile.persona.subtitle}</p>
+
+        {/* 4-tier stats + watchlist strip */}
+        <div className="dna-stats-grid">
+          <div className="dna-stat">
+            <span className="dna-stat__num gold">{profile.tierCounts.loved}</span>
+            <span className="dna-stat__lbl">Loved</span>
+          </div>
+          <div className="dna-stat">
+            <span className="dna-stat__num emerald">{profile.tierCounts.liked}</span>
+            <span className="dna-stat__lbl">Liked</span>
+          </div>
+          <div className="dna-stat">
+            <span className="dna-stat__num slate">{profile.tierCounts.okayish}</span>
+            <span className="dna-stat__lbl">Okayish</span>
+          </div>
+          <div className="dna-stat">
+            <span className="dna-stat__num crimson">{profile.tierCounts.disliked}</span>
+            <span className="dna-stat__lbl">Disliked</span>
+          </div>
+          <div className="dna-stat">
+            <span className="dna-stat__num">{watchlist.length}</span>
+            <span className="dna-stat__lbl">Watchlist</span>
+          </div>
+        </div>
+
+        {/* Genre Affinity Bars */}
+        <div className="dna-section">
+          <h3 className="dna-section__title">Genre Affinity</h3>
+          {profile.totalRated === 0 ? (
+            <p className="muted-note">Rate a few movies or series to illuminate your genre DNA.</p>
+          ) : (
+            <div className="affinity-bars">
+              {topGenreBars.map((row) => (
+                <div key={row.genre} className="affinity-row">
+                  <span className="affinity-row__label">{row.genre}</span>
+                  <div className="affinity-row__track">
+                    <div
+                      className="affinity-row__fill"
+                      style={{ width: `${Math.max(row.raw > 0 ? 10 : 0, row.pct)}%` }}
+                    />
+                  </div>
+                  <span className="affinity-row__val">
+                    {row.raw > 0 ? `+${row.raw.toFixed(1)}` : row.raw.toFixed(1)}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {/* Language Balance */}
+        <div className="dna-section">
+          <h3 className="dna-section__title">Cinema Balance</h3>
+          <div className="lang-balance-grid">
+            {['Hollywood', 'Tamil', 'Malayalam'].map((lang) => {
+              const count = profile.langCounts[lang] || 0;
+              const pct = profile.totalRated > 0 ? Math.round((count / langTotal) * 100) : 0;
+              return (
+                <div key={lang} className="lang-balance-box">
+                  <span className={`badge-lang badge-lang--${lang.toLowerCase()}`}>{lang}</span>
+                  <strong>{pct}%</strong>
+                  <span className="muted-tiny">{count} rated</span>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+
+      {/* ==================== RATED HISTORY & WATCHLIST ==================== */}
+      <div className="settings-panel">
+        <div className="shelf-head">
+          <h2>Rated History &amp; Watchlist</h2>
+          <span className="shelf-count">{displayedList.length}</span>
+        </div>
+
+        <div className="pill-row pill-row--tight">
+          {HISTORY_FILTERS.map((f) => (
+            <button
+              key={f.id}
+              type="button"
+              className={`filter-pill filter-pill--sm ${historyFilter === f.id ? 'is-active' : ''}`}
+              onClick={() => setHistoryFilter(f.id)}
+            >
+              {f.label}
+            </button>
+          ))}
+        </div>
+
+        {displayedList.length === 0 ? (
+          <p className="muted-note">
+            {historyFilter === 'watchlist'
+              ? 'No titles in your Watchlist yet. Tap any card to save it.'
+              : 'No titles in this category yet.'}
+          </p>
+        ) : (
+          <div className="history-list">
+            {displayedList.slice(0, 40).map(({ item, tier, matchPct }) => (
+              <button
+                key={item.id}
+                type="button"
+                className="history-row"
+                onClick={() => onSelectTitle(item)}
+              >
+                <div className="history-row__thumb">
+                  <CinemaPoster item={item} />
+                </div>
+                <div className="history-row__info">
+                  <div className="history-row__title">{item.title}</div>
+                  <div className="history-row__sub">
+                    <span>{item.language}</span>
+                    <span className="dot">•</span>
+                    <span>{item.year}</span>
+                    <span className="dot">•</span>
+                    <span>{formatRuntimeOrSeasons(item)}</span>
+                  </div>
+                  <div className="history-row__scores">
+                    <span className="inline-imdb">
+                      <Star size={11} fill="#F5C518" stroke="#F5C518" /> {item.imdb.toFixed(1)}
+                    </span>
+                    <span className="dot">•</span>
+                    <span className="inline-match">{matchPct}% Match</span>
+                  </div>
+                </div>
+                <div className="history-row__badge">
+                  {tier === 'loved' && (
+                    <span className="tier-pill tier-pill--loved">
+                      <Heart size={11} fill="currentColor" /> Loved
+                    </span>
+                  )}
+                  {tier === 'liked' && (
+                    <span className="tier-pill tier-pill--liked">
+                      <ThumbsUp size={11} /> Liked
+                    </span>
+                  )}
+                  {tier === 'okayish' && (
+                    <span className="tier-pill tier-pill--okayish">
+                      <Minus size={11} /> Okayish
+                    </span>
+                  )}
+                  {tier === 'disliked' && (
+                    <span className="tier-pill tier-pill--disliked">
+                      <ThumbsDown size={11} /> Disliked
+                    </span>
+                  )}
+                  {!tier && (
+                    <span className="tier-pill tier-pill--wl">
+                      <Bookmark size={11} /> Saved
+                    </span>
+                  )}
+                </div>
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* ==================== LIVE API KEYS (OPTIONAL) ==================== */}
+      <div className="settings-panel">
+        <div className="panel-title-row">
+          <KeyRound size={16} className="gold-icon" />
+          <h2>Live APIs — HD Posters &amp; Reviews (Optional)</h2>
+        </div>
+        <p className="muted-note">
+          SMDB works 100% offline out of the box. Add optional free API keys to fetch real HD
+          posters, live worldwide search (TMDB), and live IMDb / Rotten Tomatoes scores (OMDb).
+          Keys stay strictly on your device in <code>localStorage</code>.
+        </p>
+
+        <div className="api-form">
+          <label className="field-group" htmlFor="tmdb-api-key">
+            <span>TMDB API Key (v3 auth — free at themoviedb.org)</span>
+            <input
+              id="tmdb-api-key"
+              type="password"
+              autoComplete="off"
+              placeholder="e.g. a1b2c3d4e5f6..."
+              value={tmdbInput}
+              onChange={(e) => setTmdbInput(e.target.value)}
+            />
+          </label>
+
+          <label className="field-group" htmlFor="omdb-api-key">
+            <span>OMDb API Key (free at omdbapi.com)</span>
+            <input
+              id="omdb-api-key"
+              type="password"
+              autoComplete="off"
+              placeholder="e.g. 9f8e7d6c"
+              value={omdbInput}
+              onChange={(e) => setOmdbInput(e.target.value)}
+            />
+          </label>
+
+          <div className="btn-row">
+            <button type="button" className="secondary-btn" onClick={handleSaveKeys}>
+              Save Keys
+            </button>
+            <button type="button" className="secondary-btn" onClick={handleTestKeys}>
+              Verify Keys
+            </button>
+            <button
+              type="button"
+              className="primary-gold-btn"
+              onClick={handleSyncCatalog}
+              disabled={syncState.running}
+            >
+              <RefreshCw size={14} className={syncState.running ? 'spin' : ''} />
+              <span>{syncState.running ? 'Syncing...' : 'Sync HD Posters & Scores'}</span>
+            </button>
+          </div>
+
+          {syncedPosterCount > 0 && (
+            <div className="muted-tiny">
+              {syncedPosterCount} / {catalog.length} titles currently enriched with cached HD posters.
+            </div>
+          )}
+
+          {syncState.text && (
+            <div className="sync-progress-box">
+              <div className="sync-progress-bar">
+                <div style={{ width: `${syncState.pct}%` }} />
+              </div>
+              <span>{syncState.text}</span>
+            </div>
+          )}
+
+          {keyStatus.message && (
+            <div className={`status-banner status-banner--${keyStatus.type}`}>
+              {keyStatus.type === 'ok' ? <CheckCircle2 size={15} /> : <AlertCircle size={15} />}
+              <span>{keyStatus.message}</span>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* ==================== BACKUP & DEVICE STORAGE ==================== */}
+      <div className="settings-panel">
+        <h2>On-Device Backup &amp; Storage</h2>
+        <p className="muted-note">
+          Export your ratings, Taste DNA, watchlist, and live-added titles as JSON anytime, or
+          restore from a previous backup.
+        </p>
+
+        <div className="btn-row">
+          <button type="button" id="export-backup-btn" className="secondary-btn" onClick={onExportBackup}>
+            <Download size={15} />
+            <span>Export JSON Backup</span>
+          </button>
+
+          <button
+            type="button"
+            id="import-backup-btn"
+            className="secondary-btn"
+            onClick={() => fileInputRef.current?.click()}
+          >
+            <Upload size={15} />
+            <span>Import JSON Backup</span>
+          </button>
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept="application/json,.json"
+            style={{ display: 'none' }}
+            onChange={handleFileChange}
+          />
+        </div>
+
+        <div className="danger-zone">
+          {!confirmReset ? (
+            <button
+              type="button"
+              className="danger-btn"
+              onClick={() => setConfirmReset(true)}
+            >
+              <Trash2 size={14} />
+              <span>Reset Ratings &amp; Watchlist</span>
+            </button>
+          ) : (
+            <div className="confirm-row">
+              <span>Clear all ratings, skipped &amp; watchlist?</span>
+              <button
+                type="button"
+                className="danger-btn danger-btn--solid"
+                onClick={() => {
+                  onResetAll();
+                  setConfirmReset(false);
+                }}
+              >
+                Confirm Reset
+              </button>
+              <button
+                type="button"
+                className="secondary-btn secondary-btn--sm"
+                onClick={() => setConfirmReset(false)}
+              >
+                Cancel
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+    </section>
+  );
+}
