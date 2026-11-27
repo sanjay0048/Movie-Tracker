@@ -2582,6 +2582,247 @@ code {
   padding: 0 2px;
 }
 
+/* ==========================================================================
+   ACTORS, ACTRESSES & DIRECTORS — Filter Strip, Cast Links & Filmography
+   ========================================================================== */
+
+.star-strip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  margin: -6px 0 2px;
+  padding: 2px 0;
+}
+
+.star-strip::-webkit-scrollbar {
+  display: none;
+}
+
+.star-chip {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 11px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  font-weight: 600;
+  transition: all 0.14s ease;
+}
+
+.star-chip:hover,
+.star-chip:active {
+  border-color: rgba(245, 197, 24, 0.45);
+  color: var(--text-primary);
+}
+
+.star-chip--picker {
+  background: rgba(245, 197, 24, 0.12);
+  border-color: rgba(245, 197, 24, 0.36);
+  color: var(--gold-bright);
+}
+
+/* Clickable Cast & Director Chips inside DetailSheet */
+.credits-chips-block {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 13px;
+  background: var(--surface-1);
+  border: 1px solid var(--border-subtle);
+}
+
+.credits-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.credits-row__lbl {
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.credits-chips,
+.actor-chips-cloud {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.person-link-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  border: 1px solid var(--border-strong);
+  color: var(--text-primary);
+  font-size: 12px;
+  font-weight: 600;
+  transition: border-color 0.14s ease, background 0.14s ease, transform 0.1s ease;
+}
+
+.person-link-chip:active {
+  transform: scale(0.96);
+}
+
+.person-link-chip:hover {
+  border-color: rgba(245, 197, 24, 0.55);
+  background: rgba(245, 197, 24, 0.1);
+}
+
+.person-link-chip--dir {
+  border-color: rgba(245, 197, 24, 0.32);
+  color: var(--gold-bright);
+}
+
+.chip-arrow {
+  color: var(--gold);
+  font-weight: 800;
+  font-size: 14px;
+  line-height: 1;
+}
+
+.star-count-tag {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--gold);
+  background: rgba(245, 197, 24, 0.12);
+  padding: 1px 5px;
+  border-radius: 999px;
+}
+
+/* PersonSheet Filmography & Actor Picker Modal */
+.person-sheet,
+.actor-picker-sheet {
+  max-height: 88dvh;
+}
+
+.person-sheet__head {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+}
+
+.person-avatar {
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  overflow: hidden;
+  background: var(--surface-2);
+  border: 1px solid rgba(245, 197, 24, 0.38);
+  color: var(--gold);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.person-avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.person-sheet__name {
+  font-size: 20px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+}
+
+.person-loading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  padding: 22px 10px;
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+
+.poster-grid--sheet {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+@media (min-width: 500px) {
+  .poster-grid--sheet {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+.actor-picker-title {
+  font-size: 18px;
+  font-weight: 800;
+}
+
+.actor-picker-section {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.actor-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.actor-row {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 40px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 11px;
+  padding: 8px 10px;
+  border-radius: 12px;
+  background: var(--surface-2);
+  border: 1px solid var(--border-subtle);
+  text-align: left;
+}
+
+.actor-row__avatar {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  overflow: hidden;
+  background: var(--surface-3);
+  color: var(--text-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.actor-row__avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.actor-row__name {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.actor-row__sub {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 /* Animations */
 @keyframes fadeIn {
   from {

@@ -16,7 +16,11 @@ import {
 } from 'lucide-react';
 import CinemaPoster from './CinemaPoster';
 import { formatRuntimeOrSeasons } from '../engine/tasteEngine';
-import { fetchOmdbForItem, fetchTmdbForItem } from '../services/liveApis';
+import {
+  fetchOmdbForItem,
+  fetchTmdbCreditsForItem,
+  fetchTmdbForItem,
+} from '../services/liveApis';
 
 const TIER_BUTTONS = [
   { id: 'loved', label: 'Loved', Icon: Heart, cls: 'tier-btn--loved' },
@@ -24,6 +28,13 @@ const TIER_BUTTONS = [
   { id: 'okayish', label: 'Okayish', Icon: Minus, cls: 'tier-btn--okayish' },
   { id: 'disliked', label: 'Disliked', Icon: ThumbsDown, cls: 'tier-btn--disliked' },
 ];
+
+function splitCreditNames(str = '') {
+  return str
+    .split(/\s*(?:&|,)\s*/)
+    .map((s) => s.trim())
+    .filter((s) => s.length > 1 && !s.toLowerCase().includes('live') && !s.toLowerCase().includes('tmdb'));
+}
 
 export default function DetailSheet({
   item,
@@ -37,6 +48,7 @@ export default function DetailSheet({
   onClearRating,
   onToggleWatchlist,
   onApplyEnrichment,
+  onSelectPerson,
 }) {
   const [refreshing, setRefreshing] = useState(false);
   const [syncNote, setSyncNote] = useState('');
@@ -54,13 +66,14 @@ export default function DetailSheet({
     };
   }, [item, onClose]);
 
-  // Opportunistic live enrichment on sheet open if keys exist and not yet synced
+  // Opportunistic live enrichment (poster/scores + cast/director credits for live TMDB titles)
   useEffect(() => {
     if (!item) return;
     setSyncNote('');
     const needsTmdb = apiKeys?.tmdbKey && !item.posterUrl;
+    const needsCredits = apiKeys?.tmdbKey && item.tmdbId && (!item.cast || item.cast.length === 0);
     const needsOmdb = apiKeys?.omdbKey && !item.omdbSyncedAt;
-    if (!needsTmdb && !needsOmdb) return;
+    if (!needsTmdb && !needsCredits && !needsOmdb) return;
 
     let cancelled = false;
     (async () => {
@@ -68,6 +81,10 @@ export default function DetailSheet({
       if (needsTmdb) {
         const t = await fetchTmdbForItem(item, apiKeys.tmdbKey);
         if (t) Object.assign(patch, t);
+      }
+      if (needsCredits) {
+        const c = await fetchTmdbCreditsForItem(item, apiKeys.tmdbKey);
+        if (c) Object.assign(patch, c);
       }
       if (needsOmdb) {
         const o = await fetchOmdbForItem({ ...item, ...patch }, apiKeys.omdbKey);
@@ -86,6 +103,8 @@ export default function DetailSheet({
   if (!item) return null;
 
   const hasLiveKeys = Boolean(apiKeys?.tmdbKey || apiKeys?.omdbKey);
+  const directorNames = splitCreditNames(item.director || '');
+  const castNames = Array.isArray(item.cast) ? item.cast.filter(Boolean) : [];
 
   const handleManualRefresh = async () => {
     if (!hasLiveKeys || refreshing) return;
@@ -96,6 +115,10 @@ export default function DetailSheet({
       if (apiKeys.tmdbKey) {
         const t = await fetchTmdbForItem(item, apiKeys.tmdbKey);
         if (t) Object.assign(patch, t);
+        if (item.tmdbId || patch.tmdbId) {
+          const c = await fetchTmdbCreditsForItem({ ...item, ...patch }, apiKeys.tmdbKey);
+          if (c) Object.assign(patch, c);
+        }
       }
       if (apiKeys.omdbKey) {
         const o = await fetchOmdbForItem({ ...item, ...patch }, apiKeys.omdbKey);
@@ -103,7 +126,7 @@ export default function DetailSheet({
       }
       if (Object.keys(patch).length > 0) {
         onApplyEnrichment?.(item.id, patch);
-        setSyncNote('Live poster & scores updated');
+        setSyncNote('Live poster, cast & scores updated');
       } else {
         setSyncNote('No newer data returned');
       }
@@ -112,6 +135,12 @@ export default function DetailSheet({
     } finally {
       setRefreshing(false);
     }
+  };
+
+  const handlePersonTap = (name) => {
+    if (!name || !onSelectPerson) return;
+    onClose();
+    onSelectPerson(name);
   };
 
   return (
@@ -173,19 +202,55 @@ export default function DetailSheet({
                   </span>
                 ))}
               </div>
-
-              {item.director && (
-                <p className="detail-sheet__credit">
-                  <strong>{item.type === 'series' ? 'Creator' : 'Director'}:</strong> {item.director}
-                </p>
-              )}
-              {item.cast && item.cast.length > 0 && (
-                <p className="detail-sheet__credit">
-                  <strong>Cast:</strong> {item.cast.join(', ')}
-                </p>
-              )}
             </div>
           </div>
+
+          {/* Clickable Cast & Director Pills — tap any name to browse their full filmography */}
+          {(castNames.length > 0 || directorNames.length > 0) && (
+            <div className="credits-chips-block">
+              {castNames.length > 0 && (
+                <div className="credits-row">
+                  <span className="credits-row__lbl">Cast</span>
+                  <div className="credits-chips">
+                    {castNames.map((actor) => (
+                      <button
+                        key={actor}
+                        type="button"
+                        className="person-link-chip"
+                        onClick={() => handlePersonTap(actor)}
+                        title={`See movies & series starring ${actor}`}
+                      >
+                        <span>{actor}</span>
+                        <span className="chip-arrow" aria-hidden="true">›</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {directorNames.length > 0 && (
+                <div className="credits-row">
+                  <span className="credits-row__lbl">
+                    {item.type === 'series' ? 'Creator' : 'Director'}
+                  </span>
+                  <div className="credits-chips">
+                    {directorNames.map((dir) => (
+                      <button
+                        key={dir}
+                        type="button"
+                        className="person-link-chip person-link-chip--dir"
+                        onClick={() => handlePersonTap(dir)}
+                        title={`See titles by ${dir}`}
+                      >
+                        <span>{dir}</span>
+                        <span className="chip-arrow" aria-hidden="true">›</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
 
           {/* Review Scores Strip: IMDb, Rotten Tomatoes, TMDB */}
           <div className="scores-strip">

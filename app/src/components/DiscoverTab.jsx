@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Search,
   X,
@@ -9,6 +9,8 @@ import {
   Loader2,
   SlidersHorizontal,
   PlusCircle,
+  Users,
+  User,
 } from 'lucide-react';
 import { GENRES } from '../data/catalog';
 import {
@@ -16,7 +18,11 @@ import {
   formatRuntimeOrSeasons,
   scoreItem,
 } from '../engine/tasteEngine';
-import { searchFreeLive, searchTmdbLive } from '../services/liveApis';
+import {
+  searchFreeLive,
+  searchTmdbLive,
+  searchTmdbPeople,
+} from '../services/liveApis';
 import CinemaPoster from './CinemaPoster';
 import TitleCard from './TitleCard';
 
@@ -29,6 +35,7 @@ export default function DiscoverTab({
   apiKeys,
   loadingMore,
   onSelectTitle,
+  onSelectPerson,
   onToggleWatchlist,
   onAddLiveTitle,
   onLoadMoreFromTmdb,
@@ -39,12 +46,75 @@ export default function DiscoverTab({
   const [liveLoading, setLiveLoading] = useState(false);
   const [liveError, setLiveError] = useState('');
 
+  // Actor / Actress / Director Picker state
+  const [showActorPicker, setShowActorPicker] = useState(false);
+  const [actorQuery, setActorQuery] = useState('');
+  const [livePeople, setLivePeople] = useState([]);
+  const [peopleLoading, setPeopleLoading] = useState(false);
+
   const watchlistSet = useMemo(() => new Set(watchlist), [watchlist]);
 
   const typeCatalog = useMemo(
     () => catalog.filter((item) => item.type === mediaType),
     [catalog, mediaType]
   );
+
+  // Extract top Actors, Actresses & Directors from this tab's catalog, boosted by user Taste DNA
+  const catalogStars = useMemo(() => {
+    const counts = new Map();
+    const affinity = new Map();
+
+    for (const item of typeCatalog) {
+      const rTier = ratings[item.id]?.tier;
+      const bonus = rTier === 'loved' ? 3 : rTier === 'liked' ? 1.5 : 0;
+      for (const actor of item.cast || []) {
+        if (!actor) continue;
+        counts.set(actor, (counts.get(actor) || 0) + 1);
+        affinity.set(actor, (affinity.get(actor) || 0) + 1 + bonus);
+      }
+    }
+
+    return Array.from(counts.entries())
+      .map(([name, count]) => ({ name, count, score: affinity.get(name) || count }))
+      .sort((a, b) => b.score - a.score || b.count - a.count || a.name.localeCompare(b.name));
+  }, [typeCatalog, ratings]);
+
+  const featuredStars = useMemo(() => catalogStars.slice(0, 14), [catalogStars]);
+
+  const filteredLocalStars = useMemo(() => {
+    const q = actorQuery.trim().toLowerCase();
+    if (!q) return catalogStars.slice(0, 30);
+    return catalogStars.filter((s) => s.name.toLowerCase().includes(q)).slice(0, 24);
+  }, [catalogStars, actorQuery]);
+
+  // Debounced live TMDB person search when typing inside the Actor/Actress Picker
+  useEffect(() => {
+    if (!showActorPicker || !apiKeys?.tmdbKey) {
+      setLivePeople([]);
+      return;
+    }
+    const q = actorQuery.trim();
+    if (q.length < 2) {
+      setLivePeople([]);
+      return;
+    }
+    let cancelled = false;
+    setPeopleLoading(true);
+    const timer = window.setTimeout(() => {
+      searchTmdbPeople(q, apiKeys.tmdbKey)
+        .then((res) => {
+          if (!cancelled) setLivePeople(res);
+        })
+        .finally(() => {
+          if (!cancelled) setPeopleLoading(false);
+        });
+    }, 280);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [actorQuery, showActorPicker, apiKeys?.tmdbKey]);
 
   // Local search results when typing
   const localSearchResults = useMemo(() => {
@@ -113,6 +183,12 @@ export default function DiscoverTab({
   const handleSelectLive = (item) => {
     onAddLiveTitle?.(item);
     onSelectTitle(item);
+  };
+
+  const handlePickActor = (name) => {
+    setShowActorPicker(false);
+    setActorQuery('');
+    onSelectPerson?.(name);
   };
 
   const headingLabel = mediaType === 'series' ? 'Hollywood Series' : 'Hollywood Movies';
@@ -188,6 +264,158 @@ export default function DiscoverTab({
               {g}
             </button>
           ))}
+        </div>
+      )}
+
+      {/* Actors & Actresses Filter Strip */}
+      {!query.trim() && (
+        <div className="star-strip" role="group" aria-label="Filter by Actor or Actress">
+          <button
+            type="button"
+            id={`open-actor-picker-${mediaType}`}
+            className="star-chip star-chip--picker"
+            onClick={() => setShowActorPicker(true)}
+          >
+            <Users size={12} />
+            <span>Actors &amp; Stars</span>
+          </button>
+          {featuredStars.map((star) => (
+            <button
+              key={star.name}
+              type="button"
+              className="star-chip"
+              onClick={() => handlePickActor(star.name)}
+            >
+              <span>{star.name}</span>
+            </button>
+          ))}
+        </div>
+      )}
+
+      {/* Searchable Actor / Actress Picker Modal */}
+      {showActorPicker && (
+        <div
+          className="sheet-backdrop"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setShowActorPicker(false);
+          }}
+          role="dialog"
+          aria-modal="true"
+          aria-label="Browse by Actor or Actress"
+        >
+          <div className="detail-sheet actor-picker-sheet">
+            <div className="detail-sheet__handle-row">
+              <div className="detail-sheet__handle" />
+              <button
+                type="button"
+                className="icon-circle-btn detail-sheet__close"
+                onClick={() => setShowActorPicker(false)}
+                aria-label="Close actor picker"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <div className="detail-sheet__scroll">
+              <div className="discover-top__head">
+                <h2 className="actor-picker-title">Actors, Actresses &amp; Directors</h2>
+              </div>
+
+              <div className="search-bar">
+                <Search size={16} className="search-bar__icon" />
+                <input
+                  type="search"
+                  id="actor-picker-input"
+                  className="search-bar__input"
+                  placeholder={
+                    apiKeys?.tmdbKey
+                      ? 'Search any Hollywood actor, actress, or director...'
+                      : 'Filter actors & actresses in your library...'
+                  }
+                  value={actorQuery}
+                  onChange={(e) => setActorQuery(e.target.value)}
+                  autoFocus
+                />
+                {actorQuery && (
+                  <button
+                    type="button"
+                    className="search-bar__clear"
+                    onClick={() => setActorQuery('')}
+                    aria-label="Clear actor search"
+                  >
+                    <X size={15} />
+                  </button>
+                )}
+              </div>
+
+              {/* Live TMDB People Results when typing */}
+              {peopleLoading && (
+                <div className="person-loading">
+                  <Loader2 size={16} className="spin gold-icon" />
+                  <span>Searching Hollywood stars on TMDB...</span>
+                </div>
+              )}
+
+              {livePeople.length > 0 && (
+                <div className="actor-picker-section">
+                  <div className="dna-section__title">Live TMDB Matches</div>
+                  <div className="actor-list">
+                    {livePeople.map((p) => (
+                      <button
+                        key={p.id}
+                        type="button"
+                        className="actor-row"
+                        onClick={() => handlePickActor(p.name)}
+                      >
+                        <div className="actor-row__avatar">
+                          {p.profileUrl ? (
+                            <img src={p.profileUrl} alt={p.name} referrerPolicy="no-referrer" />
+                          ) : (
+                            <User size={16} />
+                          )}
+                        </div>
+                        <div className="actor-row__info">
+                          <div className="actor-row__name">{p.name}</div>
+                          <div className="actor-row__sub">
+                            {p.department}
+                            {p.knownFor ? ` · ${p.knownFor}` : ''}
+                          </div>
+                        </div>
+                        <span className="chip-arrow" aria-hidden="true">›</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Library Stars Grid */}
+              <div className="actor-picker-section">
+                <div className="dna-section__title">
+                  {actorQuery.trim() ? 'In Your Library' : 'Popular Stars in Your Library'}
+                </div>
+                {filteredLocalStars.length > 0 ? (
+                  <div className="actor-chips-cloud">
+                    {filteredLocalStars.map((star) => (
+                      <button
+                        key={star.name}
+                        type="button"
+                        className="person-link-chip"
+                        onClick={() => handlePickActor(star.name)}
+                      >
+                        <span>{star.name}</span>
+                        <span className="star-count-tag">{star.count}</span>
+                      </button>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="muted-tiny">
+                    No library star matched “{actorQuery}”.
+                    {!apiKeys?.tmdbKey && ' Add a free TMDB key in Profile to search any actor worldwide.'}
+                  </p>
+                )}
+              </div>
+            </div>
+          </div>
         </div>
       )}
 

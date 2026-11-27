@@ -748,3 +748,144 @@ export async function fetchTmdbHollywoodWave(tmdbKey) {
   return batches.flat();
 }
 
+const EXCLUDED_TV_GENRES = new Set([10763, 10764, 10767]); // News, Reality, Talk shows
+
+/**
+ * Searches TMDB for actors, actresses, and directors by name.
+ */
+export async function searchTmdbPeople(query, tmdbKey) {
+  if (!tmdbKey || !query || query.trim().length < 2) return [];
+  try {
+    const res = await tmdbFetch(
+      `/search/person?query=${encodeURIComponent(query.trim())}&include_adult=false`,
+      tmdbKey
+    );
+    if (!res.ok) return [];
+    const data = await res.json();
+    return (Array.isArray(data.results) ? data.results : [])
+      .slice(0, 10)
+      .map((p) => ({
+        id: p.id,
+        name: p.name,
+        department: p.known_for_department || 'Acting',
+        profileUrl: p.profile_path ? `${TMDB_IMG_W500}${p.profile_path}` : null,
+        knownFor: (p.known_for || [])
+          .map((k) => k.title || k.name)
+          .filter(Boolean)
+          .slice(0, 2)
+          .join(', '),
+      }));
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Fetches an actor, actress, or director's full Hollywood (English) Movies & Series filmography from TMDB.
+ */
+export async function fetchTmdbPersonFilmography(personName, tmdbKey) {
+  if (!tmdbKey || !personName) return { person: null, items: [] };
+  try {
+    const searchRes = await tmdbFetch(
+      `/search/person?query=${encodeURIComponent(personName.trim())}&include_adult=false`,
+      tmdbKey
+    );
+    if (!searchRes.ok) return { person: null, items: [] };
+    const searchData = await searchRes.json();
+    const match = Array.isArray(searchData.results) ? searchData.results[0] : null;
+    if (!match) return { person: null, items: [] };
+
+    const credRes = await tmdbFetch(`/person/${match.id}/combined_credits`, tmdbKey);
+    if (!credRes.ok) return { person: null, items: [] };
+    const credData = await credRes.json();
+
+    const isDirectorPrimary = match.known_for_department === 'Directing';
+    const castList = Array.isArray(credData.cast) ? credData.cast : [];
+    const crewList = (Array.isArray(credData.crew) ? credData.crew : []).filter(
+      (c) => c.job === 'Director' || c.job === 'Creator'
+    );
+
+    const combined = isDirectorPrimary
+      ? [...crewList, ...castList]
+      : [...castList, ...crewList];
+
+    const seen = new Set();
+    const mapped = [];
+
+    for (const r of combined) {
+      const mediaType = r.media_type === 'tv' ? 'series' : r.media_type === 'movie' ? 'movie' : null;
+      if (!mediaType) continue;
+      if (r.original_language && r.original_language !== 'en') continue;
+      if (!r.poster_path) continue;
+      if ((r.vote_count || 0) < 35) continue;
+      if (
+        mediaType === 'series' &&
+        Array.isArray(r.genre_ids) &&
+        r.genre_ids.some((g) => EXCLUDED_TV_GENRES.has(g))
+      ) {
+        continue;
+      }
+
+      const key = `${mediaType}-${r.id}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+
+      const base = mapTmdbResultToItem(r, mediaType);
+      const isCrewDir = r.job === 'Director' || r.job === 'Creator';
+      base.director = isCrewDir ? match.name : base.director;
+      base.cast = isCrewDir ? [] : [match.name];
+      base.popularity = r.popularity || 0;
+      base.voteCount = r.vote_count || 0;
+      mapped.push(base);
+    }
+
+    // Sort by prominence & quality so iconic movies surface first
+    mapped.sort(
+      (a, b) =>
+        b.voteCount * 0.02 + b.imdb * 10 - (a.voteCount * 0.02 + a.imdb * 10)
+    );
+
+    return {
+      person: {
+        id: match.id,
+        name: match.name,
+        department: match.known_for_department || 'Acting',
+        profileUrl: match.profile_path ? `${TMDB_IMG_W500}${match.profile_path}` : null,
+      },
+      items: mapped.slice(0, 36),
+    };
+  } catch {
+    return { person: null, items: [] };
+  }
+}
+
+/**
+ * Fetches Director/Creator and top 5 Cast members for a live TMDB title when opened in DetailSheet.
+ */
+export async function fetchTmdbCreditsForItem(item, tmdbKey) {
+  if (!tmdbKey || !item?.tmdbId) return null;
+  try {
+    const endpoint =
+      item.type === 'series'
+        ? `/tv/${item.tmdbId}/credits`
+        : `/movie/${item.tmdbId}/credits`;
+    const res = await tmdbFetch(endpoint, tmdbKey);
+    if (!res.ok) return null;
+    const data = await res.json();
+    const cast = (Array.isArray(data.cast) ? data.cast : [])
+      .slice(0, 5)
+      .map((c) => c.name)
+      .filter(Boolean);
+    const directorObj = (Array.isArray(data.crew) ? data.crew : []).find(
+      (c) => c.job === 'Director' || c.job === 'Executive Producer'
+    );
+    const patch = {};
+    if (cast.length > 0) patch.cast = cast;
+    if (directorObj?.name) patch.director = directorObj.name;
+    return Object.keys(patch).length > 0 ? patch : null;
+  } catch {
+    return null;
+  }
+}
+
+

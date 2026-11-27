@@ -28,6 +28,7 @@ import RateTab from './components/RateTab';
 import DiscoverTab from './components/DiscoverTab';
 import ProfileTab from './components/ProfileTab';
 import DetailSheet from './components/DetailSheet';
+import PersonSheet from './components/PersonSheet';
 
 function normalizeKey(item) {
   return `${item.type}:${(item.title || '').toLowerCase().replace(/[^a-z0-9]/g, '')}:${item.year || ''}`;
@@ -42,6 +43,7 @@ export default function App() {
   const [apiKeys, setApiKeys] = useState(() => loadApiKeys());
   const [enrichmentCache, setEnrichmentCache] = useState(() => loadEnrichmentCache());
   const [selectedId, setSelectedId] = useState(null);
+  const [selectedPerson, setSelectedPerson] = useState(null);
   const [undoStack, setUndoStack] = useState([]);
   const [toast, setToast] = useState(null);
   const [installPrompt, setInstallPrompt] = useState(null);
@@ -634,6 +636,7 @@ export default function App() {
             apiKeys={apiKeys}
             loadingMore={loadingMore}
             onSelectTitle={handleSelectTitle}
+            onSelectPerson={setSelectedPerson}
             onToggleWatchlist={handleToggleWatchlist}
             onAddLiveTitle={ensureCustomTitle}
             onLoadMoreFromTmdb={handleLoadMoreFromTmdb}
@@ -651,6 +654,7 @@ export default function App() {
             apiKeys={apiKeys}
             loadingMore={loadingMore}
             onSelectTitle={handleSelectTitle}
+            onSelectPerson={setSelectedPerson}
             onToggleWatchlist={handleToggleWatchlist}
             onAddLiveTitle={ensureCustomTitle}
             onLoadMoreFromTmdb={handleLoadMoreFromTmdb}
@@ -766,6 +770,20 @@ export default function App() {
         onClearRating={handleClearRating}
         onToggleWatchlist={handleToggleWatchlist}
         onApplyEnrichment={handleApplyEnrichment}
+        onSelectPerson={setSelectedPerson}
+      />
+
+      {/* Actor / Actress / Director Filmography Sheet */}
+      <PersonSheet
+        personName={selectedPerson}
+        catalog={catalog}
+        ratings={state.ratings}
+        watchlist={state.watchlist}
+        profile={profile}
+        apiKeys={apiKeys}
+        onClose={() => setSelectedPerson(null)}
+        onSelectTitle={handleSelectTitle}
+        onAddLiveTitles={mergeLiveTitles}
       />
     </div>
   );
