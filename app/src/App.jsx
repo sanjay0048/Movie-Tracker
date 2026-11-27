@@ -1,7 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Sparkles, Film, Tv, User, Undo2 } from 'lucide-react';
+import { Play, Sparkles, Film, Tv, User, Undo2 } from 'lucide-react';
 import { CURATED_CATALOG } from './data/catalog';
-import { buildTasteProfile, scoreItem } from './engine/tasteEngine';
+import {
+  buildTasteProfile,
+  scoreItem,
+  WATCH_LATER_COOLDOWN_MS,
+  WATCH_LATER_STEP_GAP,
+} from './engine/tasteEngine';
 import {
   clearAllSmdbStorage,
   DEFAULT_STATE,
@@ -18,6 +23,7 @@ import {
   fetchTmdbHollywoodFeed,
   fetchTmdbHollywoodWave,
 } from './services/liveApis';
+import WatchNextTab from './components/WatchNextTab';
 import RateTab from './components/RateTab';
 import DiscoverTab from './components/DiscoverTab';
 import ProfileTab from './components/ProfileTab';
@@ -28,8 +34,11 @@ function normalizeKey(item) {
 }
 
 export default function App() {
-  const [activeTab, setActiveTab] = useState('rate');
   const [state, setState] = useState(() => loadAppState());
+  // Brand-new users start on Rate to tune Taste DNA; returning users land straight on Watch Next
+  const [activeTab, setActiveTab] = useState(() =>
+    Object.keys(loadAppState().ratings || {}).length >= 3 ? 'watchnext' : 'rate'
+  );
   const [apiKeys, setApiKeys] = useState(() => loadApiKeys());
   const [enrichmentCache, setEnrichmentCache] = useState(() => loadEnrichmentCache());
   const [selectedId, setSelectedId] = useState(null);
@@ -39,7 +48,6 @@ export default function App() {
   const [isStandalone, setIsStandalone] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
 
-  // Track next TMDB page per media/genre feed
   const tmdbPagesRef = useRef({ movie: 3, series: 3 });
   const autoExpandedRef = useRef(false);
   const toastTimerRef = useRef(null);
@@ -52,17 +60,14 @@ export default function App() {
     }, 2600);
   }, []);
 
-  // Persist app state on change
   useEffect(() => {
     saveAppState(state);
   }, [state]);
 
-  // Persist enrichment cache on change
   useEffect(() => {
     saveEnrichmentCache(enrichmentCache);
   }, [enrichmentCache]);
 
-  // Detect PWA standalone mode and install prompt
   useEffect(() => {
     const standalone =
       window.matchMedia?.('(display-mode: standalone)').matches ||
@@ -112,7 +117,6 @@ export default function App() {
     }
 
     for (const custom of state.customTitles || []) {
-      // Enforce Hollywood-only focus on live-discovered custom titles
       if (custom.language && custom.language !== 'Hollywood') continue;
       const k = normalizeKey(custom);
       if (!byId.has(custom.id) && !seenKeys.has(k)) {
@@ -126,7 +130,6 @@ export default function App() {
 
   const catalogMap = useMemo(() => new Map(catalog.map((c) => [c.id, c])), [catalog]);
 
-  // Append live TMDB Hollywood titles cleanly into customTitles (deduplicated, capped at 500)
   const mergeLiveTitles = useCallback((incoming = []) => {
     if (!incoming || incoming.length === 0) return 0;
     let addedCount = 0;
@@ -160,7 +163,6 @@ export default function App() {
     return addedCount;
   }, []);
 
-  // Automatically expand Hollywood library from TMDB once a TMDB key is configured
   const handleExpandHollywoodWave = useCallback(
     async (explicitKey) => {
       const key = (explicitKey ?? apiKeys.tmdbKey ?? '').trim();
@@ -193,7 +195,6 @@ export default function App() {
     handleExpandHollywoodWave(apiKeys.tmdbKey);
   }, [apiKeys.tmdbKey, state.customTitles, handleExpandHollywoodWave]);
 
-  // On-demand pagination: Load More Hollywood Movies or Series from TMDB
   const handleLoadMoreFromTmdb = useCallback(
     async (mediaType, genre = 'All') => {
       if (!apiKeys.tmdbKey || loadingMore) return;
@@ -227,7 +228,6 @@ export default function App() {
     [apiKeys.tmdbKey, loadingMore, mergeLiveTitles, showToast]
   );
 
-  // Dynamic Taste DNA profile
   const profile = useMemo(
     () => buildTasteProfile(catalog, state.ratings),
     [catalog, state.ratings]
@@ -249,10 +249,22 @@ export default function App() {
       if (!item) return;
       const prevEntry = state.ratings[item.id] || null;
       const prevSkipped = state.skipped.includes(item.id);
+      const prevSnooze = state.watchLater?.[item.id] || null;
+      const prevStep = state.watchNextStep || 0;
+      const prevNowWatching = state.nowWatchingId;
 
       setUndoStack((prev) => [
         ...prev.slice(-24),
-        { kind: 'rate', id: item.id, title: item.title, prevEntry, prevSkipped },
+        {
+          kind: 'rate',
+          id: item.id,
+          title: item.title,
+          prevEntry,
+          prevSkipped,
+          prevSnooze,
+          prevStep,
+          prevNowWatching,
+        },
       ]);
 
       setState((prev) => {
@@ -260,6 +272,8 @@ export default function App() {
           item.isLiveResult && !(prev.customTitles || []).some((c) => c.id === item.id)
             ? [item, ...(prev.customTitles || [])]
             : prev.customTitles;
+        const nextWatchLater = { ...(prev.watchLater || {}) };
+        delete nextWatchLater[item.id];
         return {
           ...prev,
           customTitles: nextCustom,
@@ -268,10 +282,13 @@ export default function App() {
             [item.id]: { tier, ratedAt: Date.now() },
           },
           skipped: prev.skipped.filter((sid) => sid !== item.id),
+          watchLater: nextWatchLater,
+          watchNextStep: (prev.watchNextStep || 0) + 1,
+          nowWatchingId: prev.nowWatchingId === item.id ? null : prev.nowWatchingId,
         };
       });
     },
-    [state.ratings, state.skipped]
+    [state.ratings, state.skipped, state.watchLater, state.watchNextStep, state.nowWatchingId]
   );
 
   const handleClearRating = useCallback(
@@ -292,22 +309,101 @@ export default function App() {
     [catalogMap, state.ratings]
   );
 
-  const handleSkip = useCallback(
+  const handleSkip = useCallback((item) => {
+    if (!item) return;
+    setUndoStack((prev) => [
+      ...prev.slice(-24),
+      { kind: 'skip', id: item.id, title: item.title },
+    ]);
+    setState((prev) => ({
+      ...prev,
+      skipped: prev.skipped.includes(item.id)
+        ? prev.skipped
+        : [...prev.skipped, item.id],
+    }));
+  }, []);
+
+  // Watch Next: Roundtrip "Watch Later" snooze (pops back up after 7 picks or 4 hours)
+  const handleWatchLater = useCallback(
     (item) => {
       if (!item) return;
+      const prevSnooze = state.watchLater?.[item.id] || null;
+      const prevStep = state.watchNextStep || 0;
+
       setUndoStack((prev) => [
         ...prev.slice(-24),
-        { kind: 'skip', id: item.id, title: item.title },
+        { kind: 'watchlater', id: item.id, title: item.title, prevSnooze, prevStep },
       ]);
+
+      setState((prev) => {
+        const nextStep = (prev.watchNextStep || 0) + 1;
+        const oldCount = prev.watchLater?.[item.id]?.count || 0;
+        return {
+          ...prev,
+          watchNextStep: nextStep,
+          watchLater: {
+            ...(prev.watchLater || {}),
+            [item.id]: {
+              returnAtStep: nextStep + WATCH_LATER_STEP_GAP,
+              returnAtTime: Date.now() + WATCH_LATER_COOLDOWN_MS,
+              count: oldCount + 1,
+            },
+          },
+        };
+      });
+    },
+    [state.watchLater, state.watchNextStep]
+  );
+
+  // Watch Next: Mark active "Watch Now"
+  const handleWatchNow = useCallback(
+    (item) => {
+      if (!item) return;
       setState((prev) => ({
         ...prev,
-        skipped: prev.skipped.includes(item.id)
-          ? prev.skipped
-          : [...prev.skipped, item.id],
+        nowWatchingId: item.id,
+        watchlist: prev.watchlist.includes(item.id)
+          ? prev.watchlist
+          : [item.id, ...prev.watchlist],
       }));
+      showToast(`Enjoy ${item.title}! Tap "Rate" once finished.`);
     },
-    []
+    [showToast]
   );
+
+  const handleClearNowWatching = useCallback(() => {
+    setState((prev) => ({ ...prev, nowWatchingId: null }));
+  }, []);
+
+  // Watch Next: "Not For Me" dismiss
+  const handleDismissWatchNext = useCallback(
+    (item) => {
+      if (!item) return;
+      const prevStep = state.watchNextStep || 0;
+      const prevSnooze = state.watchLater?.[item.id] || null;
+      setUndoStack((prev) => [
+        ...prev.slice(-24),
+        { kind: 'dismiss', id: item.id, title: item.title, prevStep, prevSnooze },
+      ]);
+      setState((prev) => {
+        const nextWatchLater = { ...(prev.watchLater || {}) };
+        delete nextWatchLater[item.id];
+        return {
+          ...prev,
+          watchNextStep: (prev.watchNextStep || 0) + 1,
+          watchLater: nextWatchLater,
+          dismissed: prev.dismissed.includes(item.id)
+            ? prev.dismissed
+            : [...prev.dismissed, item.id],
+        };
+      });
+    },
+    [state.watchNextStep, state.watchLater]
+  );
+
+  const handleResetDismissed = useCallback(() => {
+    setState((prev) => ({ ...prev, dismissed: [] }));
+  }, []);
 
   const handleUndo = useCallback(() => {
     setUndoStack((prev) => {
@@ -318,6 +414,26 @@ export default function App() {
           return {
             ...curr,
             skipped: curr.skipped.filter((sid) => sid !== last.id),
+          };
+        }
+        if (last.kind === 'watchlater') {
+          const nextWatchLater = { ...(curr.watchLater || {}) };
+          if (last.prevSnooze) nextWatchLater[last.id] = last.prevSnooze;
+          else delete nextWatchLater[last.id];
+          return {
+            ...curr,
+            watchLater: nextWatchLater,
+            watchNextStep: last.prevStep ?? Math.max(0, (curr.watchNextStep || 1) - 1),
+          };
+        }
+        if (last.kind === 'dismiss') {
+          const nextWatchLater = { ...(curr.watchLater || {}) };
+          if (last.prevSnooze) nextWatchLater[last.id] = last.prevSnooze;
+          return {
+            ...curr,
+            dismissed: (curr.dismissed || []).filter((did) => did !== last.id),
+            watchLater: nextWatchLater,
+            watchNextStep: last.prevStep ?? Math.max(0, (curr.watchNextStep || 1) - 1),
           };
         }
         const nextRatings = { ...curr.ratings };
@@ -331,21 +447,25 @@ export default function App() {
             ? curr.skipped
             : [...curr.skipped, last.id]
           : curr.skipped.filter((sid) => sid !== last.id);
+        const nextWatchLater = { ...(curr.watchLater || {}) };
+        if (last.prevSnooze) nextWatchLater[last.id] = last.prevSnooze;
         return {
           ...curr,
           ratings: nextRatings,
           skipped: nextSkipped,
+          watchLater: nextWatchLater,
+          watchNextStep: last.prevStep ?? curr.watchNextStep,
+          nowWatchingId:
+            last.prevNowWatching !== undefined ? last.prevNowWatching : curr.nowWatchingId,
         };
       });
-      showToast(`Undid · ${last.title}`);
       return prev.slice(0, -1);
     });
-  }, [showToast]);
+  }, []);
 
   const handleResetSkipped = useCallback(() => {
     setState((prev) => ({ ...prev, skipped: [] }));
-    showToast('Skipped titles restored to Rate queue');
-  }, [showToast]);
+  }, []);
 
   const handleToggleWatchlist = useCallback(
     (item) => {
@@ -443,8 +563,8 @@ export default function App() {
           <button
             type="button"
             className="brand-lockup"
-            onClick={() => switchTab('rate')}
-            aria-label="SMDB Home"
+            onClick={() => switchTab('watchnext')}
+            aria-label="SMDB Watch Next"
           >
             <span className="smdb-badge">SMDB</span>
             <span className="brand-tagline">Hollywood Cinema</span>
@@ -461,6 +581,29 @@ export default function App() {
 
       {/* Main Content Workspace */}
       <main className="main-content">
+        {activeTab === 'watchnext' && (
+          <WatchNextTab
+            catalog={catalog}
+            ratings={state.ratings}
+            watchlist={state.watchlist}
+            watchLater={state.watchLater}
+            watchNextStep={state.watchNextStep}
+            dismissed={state.dismissed}
+            nowWatchingId={state.nowWatchingId}
+            profile={profile}
+            canUndo={undoStack.length > 0}
+            onWatchNow={handleWatchNow}
+            onClearNowWatching={handleClearNowWatching}
+            onWatchLater={handleWatchLater}
+            onRate={handleRate}
+            onDismiss={handleDismissWatchNext}
+            onUndo={handleUndo}
+            onResetDismissed={handleResetDismissed}
+            onSelectTitle={handleSelectTitle}
+            onToggleWatchlist={handleToggleWatchlist}
+          />
+        )}
+
         {activeTab === 'rate' && (
           <RateTab
             catalog={catalog}
@@ -537,7 +680,7 @@ export default function App() {
         )}
       </main>
 
-      {/* Floating Feedback Toast */}
+      {/* Floating Feedback Toast (only for explicit Watchlist/Backup/Watch Now actions) */}
       {toast && (
         <div className="toast-bar" role="status" aria-live="polite">
           <span>{toast.text}</span>
@@ -550,9 +693,20 @@ export default function App() {
         </div>
       )}
 
-      {/* Thumb-Friendly Galaxy S25 Ultra Bottom Navigation */}
+      {/* Thumb-Friendly 5-Tab Bottom Navigation */}
       <nav className="bottom-nav" aria-label="Primary Navigation">
-        <div className="bottom-nav__inner">
+        <div className="bottom-nav__inner bottom-nav__inner--5">
+          <button
+            type="button"
+            id="nav-watchnext"
+            className={`nav-item ${activeTab === 'watchnext' ? 'is-active' : ''}`}
+            onClick={() => switchTab('watchnext')}
+            aria-current={activeTab === 'watchnext' ? 'page' : undefined}
+          >
+            <Play size={19} fill={activeTab === 'watchnext' ? 'currentColor' : 'none'} />
+            <span>Next</span>
+          </button>
+
           <button
             type="button"
             id="nav-rate"
@@ -560,7 +714,7 @@ export default function App() {
             onClick={() => switchTab('rate')}
             aria-current={activeTab === 'rate' ? 'page' : undefined}
           >
-            <Sparkles size={20} />
+            <Sparkles size={19} />
             <span>Rate</span>
           </button>
 
@@ -571,7 +725,7 @@ export default function App() {
             onClick={() => switchTab('movies')}
             aria-current={activeTab === 'movies' ? 'page' : undefined}
           >
-            <Film size={20} />
+            <Film size={19} />
             <span>Movies</span>
           </button>
 
@@ -582,7 +736,7 @@ export default function App() {
             onClick={() => switchTab('series')}
             aria-current={activeTab === 'series' ? 'page' : undefined}
           >
-            <Tv size={20} />
+            <Tv size={19} />
             <span>Series</span>
           </button>
 
@@ -593,7 +747,7 @@ export default function App() {
             onClick={() => switchTab('profile')}
             aria-current={activeTab === 'profile' ? 'page' : undefined}
           >
-            <User size={20} />
+            <User size={19} />
             <span>Profile</span>
           </button>
         </div>

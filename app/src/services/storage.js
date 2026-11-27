@@ -4,9 +4,13 @@ const CACHE_STORAGE_KEY = 'smdb_enrichment_cache_v1';
 
 export const DEFAULT_STATE = {
   ratings: {}, // { [id]: { tier: 'loved'|'liked'|'okayish'|'disliked', ratedAt: number } }
-  skipped: [], // string[] of skipped ids
+  skipped: [], // string[] of skipped ids in Rate tab
   watchlist: [], // string[] of watchlisted ids
-  customTitles: [], // user-added titles discovered via live TMDB search
+  customTitles: [], // user-added titles discovered via live TMDB/free search
+  watchLater: {}, // { [id]: { returnAtStep: number, returnAtTime: number, count: number } }
+  watchNextStep: 0, // monotonically increasing counter driving Watch Later roundtrips
+  dismissed: [], // string[] of ids marked "Not For Me" on Watch Next
+  nowWatchingId: null, // id currently selected via "Watch Now"
 };
 
 export function loadAppState() {
@@ -19,6 +23,11 @@ export function loadAppState() {
       skipped: Array.isArray(parsed.skipped) ? parsed.skipped : [],
       watchlist: Array.isArray(parsed.watchlist) ? parsed.watchlist : [],
       customTitles: Array.isArray(parsed.customTitles) ? parsed.customTitles : [],
+      watchLater:
+        parsed.watchLater && typeof parsed.watchLater === 'object' ? parsed.watchLater : {},
+      watchNextStep: typeof parsed.watchNextStep === 'number' ? parsed.watchNextStep : 0,
+      dismissed: Array.isArray(parsed.dismissed) ? parsed.dismissed : [],
+      nowWatchingId: typeof parsed.nowWatchingId === 'string' ? parsed.nowWatchingId : null,
     };
   } catch {
     return { ...DEFAULT_STATE };
@@ -83,13 +92,17 @@ export function saveEnrichmentCache(cache) {
 export function exportBackupJson(state, enrichmentCache) {
   const payload = {
     app: 'SMDB',
-    version: 1,
+    version: 2,
     exportedAt: new Date().toISOString(),
     data: {
       ratings: state.ratings,
       skipped: state.skipped,
       watchlist: state.watchlist,
       customTitles: state.customTitles,
+      watchLater: state.watchLater,
+      watchNextStep: state.watchNextStep,
+      dismissed: state.dismissed,
+      nowWatchingId: state.nowWatchingId,
       enrichmentCache,
     },
   };
@@ -117,13 +130,27 @@ export function parseBackupJson(text) {
   const skipped = Array.isArray(src.skipped) ? src.skipped : [];
   const watchlist = Array.isArray(src.watchlist) ? src.watchlist : [];
   const customTitles = Array.isArray(src.customTitles) ? src.customTitles : [];
+  const watchLater =
+    src.watchLater && typeof src.watchLater === 'object' ? src.watchLater : {};
+  const watchNextStep = typeof src.watchNextStep === 'number' ? src.watchNextStep : 0;
+  const dismissed = Array.isArray(src.dismissed) ? src.dismissed : [];
+  const nowWatchingId = typeof src.nowWatchingId === 'string' ? src.nowWatchingId : null;
   const enrichmentCache =
     src.enrichmentCache && typeof src.enrichmentCache === 'object'
       ? src.enrichmentCache
       : null;
 
   return {
-    state: { ratings, skipped, watchlist, customTitles },
+    state: {
+      ratings,
+      skipped,
+      watchlist,
+      customTitles,
+      watchLater,
+      watchNextStep,
+      dismissed,
+      nowWatchingId,
+    },
     enrichmentCache,
   };
 }

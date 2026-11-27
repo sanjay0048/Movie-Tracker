@@ -394,3 +394,101 @@ export function buildDiscoverShelves({
     shelves,
   };
 }
+
+export const WATCH_LATER_STEP_GAP = 7;
+export const WATCH_LATER_COOLDOWN_MS = 4 * 60 * 60 * 1000; // 4 hours
+
+/**
+ * Builds the zero-search "What to Watch Next" personalized queue with
+ * roundtrip Watch Later snoozing: snoozed titles gracefully resurface after
+ * 7 other picks (or 4 hours) with `isRoundtripReturn: true`.
+ */
+export function buildWatchNextQueue({
+  catalog,
+  ratings,
+  watchlist,
+  watchLater,
+  watchNextStep,
+  dismissed,
+  mediaFilter, // 'all' | 'movie' | 'series'
+  profile,
+}) {
+  const now = Date.now();
+  const wlSet = new Set(watchlist || []);
+  const dismissedSet = new Set(dismissed || []);
+  const snoozeMap = watchLater || {};
+
+  const candidates = catalog.filter((item) => {
+    if (mediaFilter && mediaFilter !== 'all' && item.type !== mediaFilter) return false;
+    if (ratings[item.id]) return false;
+    if (dismissedSet.has(item.id)) return false;
+    return true;
+  });
+
+  const ready = [];
+  const cooling = [];
+
+  for (const item of candidates) {
+    const { matchPct, reason } = scoreItem(item, profile, ratings);
+    const inWatchlist = wlSet.has(item.id);
+    const snooze = snoozeMap[item.id] || null;
+
+    if (snooze) {
+      const dueByStep = watchNextStep >= (snooze.returnAtStep ?? 0);
+      const dueByTime = now >= (snooze.returnAtTime ?? Number.MAX_SAFE_INTEGER);
+      if (dueByStep || dueByTime) {
+        ready.push({
+          ...item,
+          matchPct,
+          reason,
+          inWatchlist,
+          isRoundtripReturn: true,
+          watchLaterCount: snooze.count || 1,
+          rankScore: matchPct + (inWatchlist ? 5 : 0) + 12, // Resurface promptly once roundtrip completes
+        });
+      } else {
+        cooling.push({
+          ...item,
+          matchPct,
+          reason,
+          inWatchlist,
+          isRoundtripReturn: true,
+          watchLaterCount: snooze.count || 1,
+          remainingSteps: Math.max(1, (snooze.returnAtStep ?? 0) - watchNextStep),
+          returnAtStep: snooze.returnAtStep ?? 0,
+        });
+      }
+    } else {
+      ready.push({
+        ...item,
+        matchPct,
+        reason,
+        inWatchlist,
+        isRoundtripReturn: false,
+        watchLaterCount: 0,
+        rankScore: matchPct + (inWatchlist ? 6 : 0),
+      });
+    }
+  }
+
+  ready.sort((a, b) => {
+    if (b.rankScore !== a.rankScore) return b.rankScore - a.rankScore;
+    if (b.matchPct !== a.matchPct) return b.matchPct - a.matchPct;
+    return (b.imdb || 0) - (a.imdb || 0);
+  });
+
+  // Sort cooling titles by earliest return so if user cycles through all ready picks,
+  // Watch Next loops seamlessly back around (true roundtrip)
+  cooling.sort((a, b) => a.returnAtStep - b.returnAtStep || b.matchPct - a.matchPct);
+
+  const queue = ready.length > 0 ? ready : cooling;
+
+  return {
+    current: queue[0] || null,
+    upNext: queue.slice(1, 4),
+    readyCount: ready.length,
+    coolingCount: cooling.length,
+    totalCandidates: candidates.length,
+  };
+}
+
