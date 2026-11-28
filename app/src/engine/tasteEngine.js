@@ -485,6 +485,7 @@ export function buildWatchNextQueue({
   const candidates = catalog.filter((item) => {
     if (mediaFilter && mediaFilter !== 'all' && item.type !== mediaFilter) return false;
     if (ratings[item.id]) return false;
+    if (wlSet.has(item.id)) return false;
     if (dismissedSet.has(item.id)) return false;
     return true;
   });
@@ -494,7 +495,6 @@ export function buildWatchNextQueue({
 
   for (const item of candidates) {
     const { matchPct, reason } = scoreItem(item, profile, ratings);
-    const inWatchlist = wlSet.has(item.id);
     const snooze = snoozeMap[item.id] || null;
 
     if (snooze) {
@@ -505,17 +505,15 @@ export function buildWatchNextQueue({
           ...item,
           matchPct,
           reason,
-          inWatchlist,
           isRoundtripReturn: true,
           watchLaterCount: snooze.count || 1,
-          rankScore: matchPct + (inWatchlist ? 5 : 0) + 12, // Resurface promptly once roundtrip completes
+          rankScore: matchPct + 12, // Resurface promptly once roundtrip completes
         });
       } else {
         cooling.push({
           ...item,
           matchPct,
           reason,
-          inWatchlist,
           isRoundtripReturn: true,
           watchLaterCount: snooze.count || 1,
           remainingSteps: Math.max(1, (snooze.returnAtStep ?? 0) - watchNextStep),
@@ -527,10 +525,9 @@ export function buildWatchNextQueue({
         ...item,
         matchPct,
         reason,
-        inWatchlist,
         isRoundtripReturn: false,
         watchLaterCount: 0,
-        rankScore: matchPct + (inWatchlist ? 6 : 0),
+        rankScore: matchPct,
       });
     }
   }

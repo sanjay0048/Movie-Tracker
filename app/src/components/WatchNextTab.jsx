@@ -248,7 +248,7 @@ export default function WatchNextTab({
           >
             <CinemaPoster item={current} variant="stack" />
 
-            {/* Top badges: Match %, Roundtrip Return / Watchlist pill */}
+            {/* Top badges: Match % & Roundtrip Return pill */}
             <div className="wn-card__top">
               <div className="wn-card__top-left">
                 <span className="badge-match match-high">{current.matchPct}% Match</span>
@@ -258,30 +258,7 @@ export default function WatchNextTab({
                     <span>Back from Watch Later</span>
                   </span>
                 )}
-                {!current.isRoundtripReturn && current.inWatchlist && (
-                  <span className="badge-roundtrip">
-                    <Bookmark size={10} fill="currentColor" />
-                    <span>Watchlist</span>
-                  </span>
-                )}
               </div>
-
-              <button
-                type="button"
-                className="swipe-card__info-btn"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onToggleWatchlist(current);
-                }}
-                aria-label={current.inWatchlist ? 'Remove from Watchlist' : 'Save to Watchlist'}
-                title={current.inWatchlist ? 'In Watchlist' : 'Save to Watchlist'}
-              >
-                <Bookmark
-                  size={14}
-                  fill={current.inWatchlist ? '#F5C518' : 'none'}
-                  stroke={current.inWatchlist ? '#F5C518' : 'currentColor'}
-                />
-              </button>
             </div>
 
             {/* Bottom cinematic metadata overlay */}
@@ -386,7 +363,21 @@ export default function WatchNextTab({
                 </button>
               </div>
 
-              <div className="wn-actions__secondary">
+              <div className="wn-actions__secondary wn-actions__secondary--3">
+                <button
+                  type="button"
+                  id="wn-watchlist-btn"
+                  className="wn-sub-btn wn-sub-btn--wl"
+                  onClick={() => {
+                    if (!current) return;
+                    setShowQuickRate(false);
+                    onToggleWatchlist(current);
+                  }}
+                >
+                  <Bookmark size={14} />
+                  <span>Watchlist</span>
+                </button>
+
                 <button
                   type="button"
                   id="wn-seen-btn"
@@ -394,7 +385,7 @@ export default function WatchNextTab({
                   onClick={() => setShowQuickRate(true)}
                 >
                   <CheckCircle2 size={14} />
-                  <span>Already Seen</span>
+                  <span>Seen</span>
                 </button>
 
                 <button

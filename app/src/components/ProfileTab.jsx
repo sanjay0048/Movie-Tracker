@@ -53,6 +53,7 @@ export default function ProfileTab({
   onImportBackup,
   onResetAll,
   onSelectTitle,
+  onNavigateTab,
   onTriggerInstall,
 }) {
   const [historyFilter, setHistoryFilter] = useState('all');
@@ -253,10 +254,15 @@ export default function ProfileTab({
             <span className="dna-stat__num crimson">{profile.tierCounts.disliked}</span>
             <span className="dna-stat__lbl">Disliked</span>
           </div>
-          <div className="dna-stat">
+          <button
+            type="button"
+            className="dna-stat dna-stat--link"
+            onClick={() => onNavigateTab?.('watchlist')}
+            title="Open your Watchlist"
+          >
             <span className="dna-stat__num">{watchlist.length}</span>
-            <span className="dna-stat__lbl">Watchlist</span>
-          </div>
+            <span className="dna-stat__lbl">Watchlist ›</span>
+          </button>
         </div>
 
         {/* Genre Affinity Bars */}

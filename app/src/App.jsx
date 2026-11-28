@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Play, Sparkles, Film, Tv, User, Undo2 } from 'lucide-react';
+import { Play, Bookmark, Sparkles, Film, Tv, User, Undo2 } from 'lucide-react';
 import { CURATED_CATALOG } from './data/catalog';
 import {
   buildTasteProfile,
@@ -27,6 +27,7 @@ import {
   fetchTmdbHollywoodWave,
 } from './services/liveApis';
 import WatchNextTab from './components/WatchNextTab';
+import WatchlistTab from './components/WatchlistTab';
 import RateTab from './components/RateTab';
 import DiscoverTab from './components/DiscoverTab';
 import ProfileTab from './components/ProfileTab';
@@ -257,6 +258,7 @@ export default function App() {
       if (!item) return;
       const prevEntry = state.ratings[item.id] || null;
       const prevSkipped = state.skipped.includes(item.id);
+      const prevInWatchlist = state.watchlist.includes(item.id);
       const prevSnooze = state.watchLater?.[item.id] || null;
       const prevStep = state.watchNextStep || 0;
       const prevNowWatching = state.nowWatchingId;
@@ -269,6 +271,7 @@ export default function App() {
           title: item.title,
           prevEntry,
           prevSkipped,
+          prevInWatchlist,
           prevSnooze,
           prevStep,
           prevNowWatching,
@@ -290,13 +293,21 @@ export default function App() {
             [item.id]: { tier, ratedAt: Date.now() },
           },
           skipped: prev.skipped.filter((sid) => sid !== item.id),
+          watchlist: prev.watchlist.filter((wid) => wid !== item.id),
           watchLater: nextWatchLater,
           watchNextStep: (prev.watchNextStep || 0) + 1,
           nowWatchingId: prev.nowWatchingId === item.id ? null : prev.nowWatchingId,
         };
       });
     },
-    [state.ratings, state.skipped, state.watchLater, state.watchNextStep, state.nowWatchingId]
+    [
+      state.ratings,
+      state.skipped,
+      state.watchlist,
+      state.watchLater,
+      state.watchNextStep,
+      state.nowWatchingId,
+    ]
   );
 
   const handleClearRating = useCallback(
@@ -363,18 +374,15 @@ export default function App() {
     [state.watchLater, state.watchNextStep]
   );
 
-  // Watch Next: Mark active "Watch Now"
+  // Mark active "Watch Now" without polluting Watchlist
   const handleWatchNow = useCallback(
     (item) => {
       if (!item) return;
       setState((prev) => ({
         ...prev,
         nowWatchingId: item.id,
-        watchlist: prev.watchlist.includes(item.id)
-          ? prev.watchlist
-          : [item.id, ...prev.watchlist],
       }));
-      showToast(`Enjoy ${item.title}! Tap "Rate" once finished.`);
+      showToast(`Now watching ${item.title} · Tap Rate when done`);
     },
     [showToast]
   );
@@ -444,6 +452,22 @@ export default function App() {
             watchNextStep: last.prevStep ?? Math.max(0, (curr.watchNextStep || 1) - 1),
           };
         }
+        if (last.kind === 'watchlist') {
+          const nextWatchLater = { ...(curr.watchLater || {}) };
+          if (last.prevSnooze) nextWatchLater[last.id] = last.prevSnooze;
+          else delete nextWatchLater[last.id];
+          const nextWl = last.prevInWatchlist
+            ? curr.watchlist.includes(last.id)
+              ? curr.watchlist
+              : [last.id, ...curr.watchlist]
+            : curr.watchlist.filter((wid) => wid !== last.id);
+          return {
+            ...curr,
+            watchlist: nextWl,
+            watchLater: nextWatchLater,
+            watchNextStep: last.prevStep ?? curr.watchNextStep,
+          };
+        }
         const nextRatings = { ...curr.ratings };
         if (last.prevEntry) {
           nextRatings[last.id] = last.prevEntry;
@@ -455,12 +479,18 @@ export default function App() {
             ? curr.skipped
             : [...curr.skipped, last.id]
           : curr.skipped.filter((sid) => sid !== last.id);
+        const nextWatchlist = last.prevInWatchlist
+          ? curr.watchlist.includes(last.id)
+            ? curr.watchlist
+            : [last.id, ...curr.watchlist]
+          : curr.watchlist;
         const nextWatchLater = { ...(curr.watchLater || {}) };
         if (last.prevSnooze) nextWatchLater[last.id] = last.prevSnooze;
         return {
           ...curr,
           ratings: nextRatings,
           skipped: nextSkipped,
+          watchlist: nextWatchlist,
           watchLater: nextWatchLater,
           watchNextStep: last.prevStep ?? curr.watchNextStep,
           nowWatchingId:
@@ -479,16 +509,47 @@ export default function App() {
     (item) => {
       if (!item) return;
       ensureCustomTitle(item);
+      const exists = state.watchlist.includes(item.id);
+      const prevSnooze = state.watchLater?.[item.id] || null;
+      const prevStep = state.watchNextStep || 0;
+
+      setUndoStack((prev) => [
+        ...prev.slice(-24),
+        {
+          kind: 'watchlist',
+          id: item.id,
+          title: item.title,
+          prevInWatchlist: exists,
+          prevSnooze,
+          prevStep,
+        },
+      ]);
+
       setState((prev) => {
-        const exists = prev.watchlist.includes(item.id);
-        const nextList = exists
-          ? prev.watchlist.filter((id) => id !== item.id)
-          : [item.id, ...prev.watchlist];
-        showToast(exists ? 'Removed from Watchlist' : `Saved to Watchlist · ${item.title}`);
-        return { ...prev, watchlist: nextList };
+        const inList = prev.watchlist.includes(item.id);
+        const nextWatchLater = { ...(prev.watchLater || {}) };
+        if (!inList) {
+          delete nextWatchLater[item.id];
+        }
+        return {
+          ...prev,
+          watchlist: inList
+            ? prev.watchlist.filter((id) => id !== item.id)
+            : [item.id, ...prev.watchlist],
+          watchLater: nextWatchLater,
+          dismissed: !inList
+            ? (prev.dismissed || []).filter((did) => did !== item.id)
+            : prev.dismissed,
+          watchNextStep: !inList ? (prev.watchNextStep || 0) + 1 : prev.watchNextStep,
+        };
       });
+
+      showToast(
+        exists ? `Removed from Watchlist · ${item.title}` : `Moved to Watchlist · ${item.title}`,
+        true
+      );
     },
-    [ensureCustomTitle, showToast]
+    [ensureCustomTitle, showToast, state.watchlist, state.watchLater, state.watchNextStep]
   );
 
   const handleSaveKeys = useCallback((nextKeys) => {
@@ -759,6 +820,22 @@ export default function App() {
           />
         )}
 
+        {activeTab === 'watchlist' && (
+          <WatchlistTab
+            catalog={catalog}
+            watchlist={state.watchlist}
+            ratings={state.ratings}
+            nowWatchingId={state.nowWatchingId}
+            profile={profile}
+            onSelectTitle={handleSelectTitle}
+            onWatchNow={handleWatchNow}
+            onClearNowWatching={handleClearNowWatching}
+            onRate={handleRate}
+            onRemoveWatchlist={handleToggleWatchlist}
+            onNavigateTab={switchTab}
+          />
+        )}
+
         {activeTab === 'rate' && (
           <RateTab
             catalog={catalog}
@@ -844,6 +921,7 @@ export default function App() {
             onImportBackup={handleImportBackup}
             onResetAll={handleResetAll}
             onSelectTitle={handleSelectTitle}
+            onNavigateTab={switchTab}
             onTriggerInstall={handleTriggerInstall}
           />
         )}
@@ -862,9 +940,9 @@ export default function App() {
         </div>
       )}
 
-      {/* Thumb-Friendly 5-Tab Bottom Navigation */}
+      {/* Thumb-Friendly 6-Tab Bottom Navigation */}
       <nav className="bottom-nav" aria-label="Primary Navigation">
-        <div className="bottom-nav__inner bottom-nav__inner--5">
+        <div className="bottom-nav__inner bottom-nav__inner--6">
           <button
             type="button"
             id="nav-watchnext"
@@ -872,8 +950,26 @@ export default function App() {
             onClick={() => switchTab('watchnext')}
             aria-current={activeTab === 'watchnext' ? 'page' : undefined}
           >
-            <Play size={19} fill={activeTab === 'watchnext' ? 'currentColor' : 'none'} />
+            <Play size={18} fill={activeTab === 'watchnext' ? 'currentColor' : 'none'} />
             <span>Next</span>
+          </button>
+
+          <button
+            type="button"
+            id="nav-watchlist"
+            className={`nav-item ${activeTab === 'watchlist' ? 'is-active' : ''}`}
+            onClick={() => switchTab('watchlist')}
+            aria-current={activeTab === 'watchlist' ? 'page' : undefined}
+          >
+            <span className="nav-icon-wrap">
+              <Bookmark size={18} fill={activeTab === 'watchlist' ? 'currentColor' : 'none'} />
+              {state.watchlist.length > 0 && (
+                <span className="nav-badge" aria-label={`${state.watchlist.length} saved`}>
+                  {state.watchlist.length > 99 ? '99+' : state.watchlist.length}
+                </span>
+              )}
+            </span>
+            <span>Watchlist</span>
           </button>
 
           <button
@@ -883,7 +979,7 @@ export default function App() {
             onClick={() => switchTab('rate')}
             aria-current={activeTab === 'rate' ? 'page' : undefined}
           >
-            <Sparkles size={19} />
+            <Sparkles size={18} />
             <span>Rate</span>
           </button>
 
@@ -894,7 +990,7 @@ export default function App() {
             onClick={() => switchTab('movies')}
             aria-current={activeTab === 'movies' ? 'page' : undefined}
           >
-            <Film size={19} />
+            <Film size={18} />
             <span>Movies</span>
           </button>
 
@@ -905,7 +1001,7 @@ export default function App() {
             onClick={() => switchTab('series')}
             aria-current={activeTab === 'series' ? 'page' : undefined}
           >
-            <Tv size={19} />
+            <Tv size={18} />
             <span>Series</span>
           </button>
 
@@ -916,7 +1012,7 @@ export default function App() {
             onClick={() => switchTab('profile')}
             aria-current={activeTab === 'profile' ? 'page' : undefined}
           >
-            <User size={19} />
+            <User size={18} />
             <span>Profile</span>
           </button>
         </div>
