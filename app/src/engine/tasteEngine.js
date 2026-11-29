@@ -18,6 +18,53 @@ export function formatRuntimeOrSeasons(item) {
   return h > 0 ? `${h}h ${m}m` : `${m}m`;
 }
 
+export function getItemGenres(item) {
+  if (Array.isArray(item?.genres) && item.genres.length > 0) {
+    const clean = item.genres.map((g) => String(g || '').trim()).filter(Boolean);
+    if (clean.length > 0) return clean;
+  }
+  return ['Drama'];
+}
+
+export function formatMoodLabel(mood = '') {
+  const s = String(mood || '').trim().toLowerCase();
+  if (!s || s === 'live-discovery') return '';
+  return s
+    .split(/[-_\s]+/)
+    .map((w) => (w ? w[0].toUpperCase() + w.slice(1) : ''))
+    .join(' ');
+}
+
+export function getFinishTimeLabel(item) {
+  if (!item || item.type === 'series') return '';
+  const mins = item.runtimeMins || 120;
+  const end = new Date(Date.now() + mins * 60000);
+  try {
+    const formatted = end.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    return `Ends ${formatted}`;
+  } catch {
+    return '';
+  }
+}
+
+export function getWatchVerdict(item, matchPct) {
+  const imdb = Number(item?.imdb || 0);
+  const rt = Number(item?.rt || 0);
+  if (matchPct >= 91 && (imdb >= 8.0 || rt >= 88)) {
+    return { label: 'Must-Watch Pick', tone: 'gold' };
+  }
+  if (matchPct >= 86) {
+    return { label: 'Strong Taste Match', tone: 'emerald' };
+  }
+  if (imdb >= 8.2 || rt >= 90) {
+    return { label: 'Critically Acclaimed', tone: 'gold' };
+  }
+  if (matchPct >= 75) {
+    return { label: 'Solid Watch', tone: 'slate' };
+  }
+  return { label: 'Wildcard Pick', tone: 'muted' };
+}
+
 /**
  * Computes the user's Hollywood Taste DNA profile from their ratings across Movies & Series.
  */

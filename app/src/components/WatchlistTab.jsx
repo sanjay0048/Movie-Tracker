@@ -15,7 +15,12 @@ import {
   Shuffle,
 } from 'lucide-react';
 import CinemaPoster from './CinemaPoster';
-import { formatRuntimeOrSeasons, scoreItem } from '../engine/tasteEngine';
+import {
+  formatRuntimeOrSeasons,
+  getFinishTimeLabel,
+  getItemGenres,
+  scoreItem,
+} from '../engine/tasteEngine';
 
 const SORT_OPTIONS = [
   { id: 'recent', label: 'Recently Added' },
@@ -304,10 +309,20 @@ export default function WatchlistTab({
                           <span>{item.year}</span>
                           <span className="dot">•</span>
                           <span>{formatRuntimeOrSeasons(item)}</span>
+                          {item.type === 'movie' && getFinishTimeLabel(item) && (
+                            <>
+                              <span className="dot">•</span>
+                              <span>{getFinishTimeLabel(item)}</span>
+                            </>
+                          )}
                         </div>
 
-                        <div className="wl-card__genres">
-                          {(item.genres || []).slice(0, 3).join(' · ')}
+                        <div className="genre-chip-row">
+                          {getItemGenres(item).slice(0, 3).map((g) => (
+                            <span key={g} className="genre-mini-pill">
+                              {g}
+                            </span>
+                          ))}
                         </div>
                       </div>
                     </div>

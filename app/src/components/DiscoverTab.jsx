@@ -17,6 +17,7 @@ import { GENRES } from '../data/catalog';
 import {
   buildDiscoverShelves,
   formatRuntimeOrSeasons,
+  getItemGenres,
   scoreItem,
 } from '../engine/tasteEngine';
 import {
@@ -542,8 +543,14 @@ export default function DiscoverTab({
                   <span>{hero.year}</span>
                   <span className="dot">•</span>
                   <span>{formatRuntimeOrSeasons(hero)}</span>
-                  <span className="dot">•</span>
-                  <span>{(hero.genres || []).slice(0, 2).join(', ')}</span>
+                </div>
+
+                <div className="genre-chip-row">
+                  {getItemGenres(hero).slice(0, 3).map((g) => (
+                    <span key={g} className="genre-mini-pill">
+                      {g}
+                    </span>
+                  ))}
                 </div>
 
                 <p className="hero-pick__why">{hero.reason}</p>

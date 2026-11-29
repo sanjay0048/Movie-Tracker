@@ -1,7 +1,7 @@
 import React from 'react';
 import { Star, Bookmark, Heart, ThumbsUp, Minus, ThumbsDown } from 'lucide-react';
 import CinemaPoster from './CinemaPoster';
-import { formatRuntimeOrSeasons } from '../engine/tasteEngine';
+import { formatRuntimeOrSeasons, getItemGenres } from '../engine/tasteEngine';
 
 const TIER_META = {
   loved: { label: 'Loved', Icon: Heart, cls: 'tier-loved' },
@@ -20,6 +20,7 @@ export default function TitleCard({
 }) {
   const tierInfo = ratingTier ? TIER_META[ratingTier] : null;
   const durationLabel = formatRuntimeOrSeasons(item);
+  const genres = getItemGenres(item);
   const matchTierClass =
     matchPct >= 88 ? 'match-high' : matchPct >= 76 ? 'match-mid' : 'match-low';
 
@@ -35,7 +36,7 @@ export default function TitleCard({
           onSelect(item);
         }
       }}
-      aria-label={`${item.title} (${item.year}), ${matchPct}% match, IMDb ${item.imdb}`}
+      aria-label={`${item.title} (${item.year}), ${genres.join(', ')}, ${matchPct}% match, IMDb ${item.imdb}`}
     >
       <div className="title-card__poster-wrap">
         <CinemaPoster item={item} />
@@ -78,8 +79,8 @@ export default function TitleCard({
           <span className="dot">•</span>
           <span>{durationLabel}</span>
         </div>
-        <div className="title-card__genres">
-          {(item.genres || []).slice(0, 2).join(' · ')}
+        <div className="title-card__genres" title={genres.join(' · ')}>
+          {genres.slice(0, 3).join(' · ')}
         </div>
       </div>
     </article>

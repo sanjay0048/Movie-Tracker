@@ -6,16 +6,24 @@ const TMDB_GENRE_MAP = {
   28: 'Action',
   10759: 'Action',
   12: 'Adventure',
+  16: 'Animation',
   35: 'Comedy',
   80: 'Crime',
+  99: 'Documentary',
   18: 'Drama',
+  10751: 'Family',
+  14: 'Fantasy',
+  36: 'History',
   27: 'Horror',
+  10402: 'Music',
   9648: 'Mystery',
+  10749: 'Romance',
   878: 'Sci-Fi',
   10765: 'Sci-Fi',
   53: 'Thriller',
-  10752: 'Action',
-  99: 'Drama',
+  10752: 'War',
+  10768: 'War',
+  37: 'Western',
 };
 
 const LANG_CODE_MAP = {
@@ -35,22 +43,43 @@ const PALETTE_BY_GENRE = {
   Comedy: ['#18130B', '#6B481A', '#F5C518'],
   Horror: ['#110C0D', '#4A191E', '#C96643'],
   Adventure: ['#0F1611', '#2B5238', '#E5B44A'],
+  Romance: ['#180F14', '#5E243B', '#F0B6C8'],
+  Fantasy: ['#11101C', '#382B61', '#D4B8FF'],
+  Animation: ['#0E141C', '#244A6E', '#F5C518'],
+  Family: ['#101614', '#2A5448', '#E8BD5C'],
+  History: ['#17130E', '#544127', '#E5B44A'],
+  War: ['#13120F', '#4A4331', '#D8A24A'],
+  Western: ['#1A120B', '#663B1B', '#E8BD5C'],
+  Documentary: ['#0E1414', '#264747', '#A5D8D8'],
+  Music: ['#161019', '#4D2659', '#F5C518'],
 };
 
 const FREE_GENRE_MAP = {
   action: 'Action',
   'action & adventure': 'Action',
   adventure: 'Adventure',
+  animation: 'Animation',
+  biography: 'Biography',
   comedy: 'Comedy',
   crime: 'Crime',
+  documentary: 'Documentary',
   drama: 'Drama',
+  family: 'Family',
+  fantasy: 'Fantasy',
+  history: 'History',
   horror: 'Horror',
+  music: 'Music',
+  musical: 'Music',
   mystery: 'Mystery',
+  romance: 'Romance',
   'sci-fi': 'Sci-Fi',
   'sci-fi & fantasy': 'Sci-Fi',
   'science-fiction': 'Sci-Fi',
+  'science fiction': 'Sci-Fi',
   suspense: 'Suspense',
   thriller: 'Thriller',
+  war: 'War',
+  western: 'Western',
 };
 
 // In-memory cache so fallback lookups don't fire repeatedly
@@ -475,6 +504,15 @@ export async function fetchOmdbForItem(item, omdbKey) {
     if (data.totalSeasons && item.type === 'series') {
       const s = parseInt(data.totalSeasons, 10);
       if (!Number.isNaN(s) && s > 0) patch.seasons = s;
+    }
+    if (data.Rated && data.Rated !== 'N/A' && data.Rated !== 'Not Rated') {
+      patch.certification = data.Rated;
+    }
+    if (data.Awards && data.Awards !== 'N/A') {
+      patch.awards = data.Awards;
+    }
+    if (data.Genre && data.Genre !== 'N/A' && (!item.genres || item.genres.length === 0)) {
+      patch.genres = normalizeFreeGenres(data.Genre.split(','));
     }
     return patch;
   } catch {
@@ -940,6 +978,172 @@ export async function fetchTmdbFreshBatch(mediaType, refreshEpoch, tmdbKey, topG
 
   const results = await Promise.all(types.map(fetchOneType));
   return results.flat();
+}
+
+function detectUserRegion() {
+  try {
+    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || '';
+    if (tz.includes('Kolkata') || tz.includes('Calcutta')) return 'IN';
+    if (tz.includes('London')) return 'GB';
+    if (tz.includes('Toronto') || tz.includes('Vancouver')) return 'CA';
+    if (tz.includes('Sydney') || tz.includes('Melbourne')) return 'AU';
+    const lang = (navigator.language || '').split('-')[1];
+    if (lang && lang.length === 2) return lang.toUpperCase();
+  } catch {
+    // Fallback to US
+  }
+  return 'US';
+}
+
+/**
+ * Fetches rich "Should I Watch This?" decision metadata in a single TMDB call:
+ * exact runtime/episodes, age certification (PG-13/R/TV-MA), official YouTube trailer key,
+ * regional streaming providers (Netflix/Prime/Max/etc.), tagline, genres, and cast/director.
+ */
+export async function fetchTmdbDecisionDetails(item, tmdbKey) {
+  if (!tmdbKey || !item) return null;
+  try {
+    let tmdbId = item.tmdbId;
+    const patch = {};
+
+    if (!tmdbId) {
+      const found = await fetchTmdbForItem(item, tmdbKey);
+      if (!found?.tmdbId) return null;
+      tmdbId = found.tmdbId;
+      Object.assign(patch, found);
+    }
+
+    const isSeries = item.type === 'series';
+    const append = isSeries
+      ? 'credits,videos,watch/providers,content_ratings'
+      : 'credits,videos,watch/providers,release_dates';
+
+    const res = await tmdbFetch(
+      `/${isSeries ? 'tv' : 'movie'}/${tmdbId}?append_to_response=${append}`,
+      tmdbKey
+    );
+    if (!res.ok) return Object.keys(patch).length > 0 ? patch : null;
+    const data = await res.json();
+
+    patch.tmdbId = tmdbId;
+    patch.detailsSyncedAt = Date.now();
+
+    if (data.vote_average) {
+      patch.tmdb = Number(data.vote_average.toFixed(1));
+    }
+    if (data.tagline && data.tagline.trim().length > 0) {
+      patch.tagline = data.tagline.trim();
+    }
+    if (!isSeries && data.runtime && data.runtime > 20) {
+      patch.runtimeMins = data.runtime;
+    }
+    if (isSeries) {
+      if (data.number_of_seasons && data.number_of_seasons > 0) {
+        patch.seasons = data.number_of_seasons;
+      }
+      if (data.number_of_episodes && data.number_of_episodes > 0) {
+        patch.episodeCount = data.number_of_episodes;
+      }
+    }
+
+    // Ensure rich accurate genres (especially for live TMDB items)
+    if (Array.isArray(data.genres) && data.genres.length > 0) {
+      const mappedGenres = [];
+      for (const g of data.genres) {
+        const mapped = TMDB_GENRE_MAP[g.id] || g.name;
+        if (mapped && !mappedGenres.includes(mapped)) mappedGenres.push(mapped);
+      }
+      if (mappedGenres.length > 0 && (item.isLiveResult || !item.genres || item.genres.length === 0)) {
+        patch.genres = mappedGenres.slice(0, 3);
+      }
+    }
+
+    // Cast & Director (if missing or placeholder)
+    if (data.credits) {
+      const cast = (Array.isArray(data.credits.cast) ? data.credits.cast : [])
+        .slice(0, 5)
+        .map((c) => c.name)
+        .filter(Boolean);
+      if (cast.length > 0 && (!item.cast || item.cast.length === 0)) {
+        patch.cast = cast;
+      }
+      const dirObj = (Array.isArray(data.credits.crew) ? data.credits.crew : []).find(
+        (c) => c.job === 'Director' || c.job === 'Executive Producer'
+      );
+      const creatorName =
+        isSeries && Array.isArray(data.created_by) && data.created_by[0]?.name
+          ? data.created_by[0].name
+          : dirObj?.name;
+      if (
+        creatorName &&
+        (!item.director ||
+          item.director.includes('Live') ||
+          item.director.includes('TMDB'))
+      ) {
+        patch.director = creatorName;
+      }
+    }
+
+    // Age / Maturity Certification (prefer user region or US)
+    const userRegion = detectUserRegion();
+    if (!isSeries && Array.isArray(data.release_dates?.results)) {
+      const regionEntry =
+        data.release_dates.results.find((r) => r.iso_3166_1 === 'US') ||
+        data.release_dates.results.find((r) => r.iso_3166_1 === userRegion) ||
+        data.release_dates.results[0];
+      const cert = regionEntry?.release_dates?.find((rd) => rd.certification)?.certification;
+      if (cert) patch.certification = cert;
+    } else if (isSeries && Array.isArray(data.content_ratings?.results)) {
+      const regionEntry =
+        data.content_ratings.results.find((r) => r.iso_3166_1 === 'US') ||
+        data.content_ratings.results.find((r) => r.iso_3166_1 === userRegion) ||
+        data.content_ratings.results[0];
+      if (regionEntry?.rating) patch.certification = regionEntry.rating;
+    }
+
+    // Official YouTube Trailer key
+    const videos = Array.isArray(data.videos?.results) ? data.videos.results : [];
+    const ytVideos = videos.filter((v) => v.site === 'YouTube' && v.key);
+    const bestTrailer =
+      ytVideos.find((v) => v.type === 'Trailer' && v.official) ||
+      ytVideos.find((v) => v.type === 'Trailer') ||
+      ytVideos.find((v) => v.type === 'Teaser') ||
+      ytVideos[0];
+    if (bestTrailer?.key) {
+      patch.trailerKey = bestTrailer.key;
+    }
+
+    // Regional Watch Providers (Stream / Rent)
+    const wpResults = data['watch/providers']?.results || {};
+    const chosenRegion = wpResults[userRegion]
+      ? userRegion
+      : wpResults.US
+      ? 'US'
+      : Object.keys(wpResults)[0];
+    const regionWp = chosenRegion ? wpResults[chosenRegion] : null;
+    if (regionWp) {
+      const mapProv = (arr = []) =>
+        arr.slice(0, 5).map((p) => ({
+          id: p.provider_id,
+          name: p.provider_name,
+          logoUrl: p.logo_path ? `https://image.tmdb.org/t/p/w92${p.logo_path}` : null,
+        }));
+      const stream = mapProv(regionWp.flatrate);
+      const rent = mapProv(regionWp.rent);
+      if (stream.length > 0 || rent.length > 0) {
+        patch.watchProviders = {
+          region: chosenRegion,
+          stream,
+          rent,
+          link: regionWp.link || null,
+        };
+      }
+    }
+
+    return patch;
+  } catch {
+    return null;
+  }
 }
 
 

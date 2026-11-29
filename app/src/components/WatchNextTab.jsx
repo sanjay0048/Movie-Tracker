@@ -19,7 +19,12 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import CinemaPoster from './CinemaPoster';
-import { buildWatchNextQueue, formatRuntimeOrSeasons } from '../engine/tasteEngine';
+import {
+  buildWatchNextQueue,
+  formatRuntimeOrSeasons,
+  getFinishTimeLabel,
+  getItemGenres,
+} from '../engine/tasteEngine';
 
 export default function WatchNextTab({
   catalog,
@@ -271,6 +276,9 @@ export default function WatchNextTab({
                 {current.rt && <span className="wn-rt-chip">RT {current.rt}%</span>}
                 <span className="swipe-card__meta-text">
                   {current.year} · {formatRuntimeOrSeasons(current)}
+                  {current.type === 'movie' && getFinishTimeLabel(current)
+                    ? ` · ${getFinishTimeLabel(current)}`
+                    : ''}
                 </span>
                 <button
                   type="button"
@@ -286,7 +294,13 @@ export default function WatchNextTab({
               </div>
 
               <h2 className="wn-card__title">{current.title}</h2>
-              <div className="swipe-card__genres">{(current.genres || []).join(' · ')}</div>
+              <div className="genre-chip-row genre-chip-row--overlay">
+                {getItemGenres(current).slice(0, 3).map((g) => (
+                  <span key={g} className="genre-mini-pill">
+                    {g}
+                  </span>
+                ))}
+              </div>
               <p className="wn-card__reason">{current.reason}</p>
             </div>
           </article>

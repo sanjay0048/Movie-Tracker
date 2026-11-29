@@ -19,7 +19,7 @@ import {
   Loader2,
 } from 'lucide-react';
 import { GENRES } from '../data/catalog';
-import { formatRuntimeOrSeasons, scoreItem } from '../engine/tasteEngine';
+import { formatRuntimeOrSeasons, getItemGenres, scoreItem } from '../engine/tasteEngine';
 import {
   syncCatalogEnrichment,
   testOmdbKey,
@@ -359,6 +359,9 @@ export default function ProfileTab({
                     <span>{item.year}</span>
                     <span className="dot">•</span>
                     <span>{formatRuntimeOrSeasons(item)}</span>
+                  </div>
+                  <div className="history-row__genres">
+                    {getItemGenres(item).slice(0, 3).join(' · ')}
                   </div>
                   <div className="history-row__scores">
                     <span className="inline-imdb">

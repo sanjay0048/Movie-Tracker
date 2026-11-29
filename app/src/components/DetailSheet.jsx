@@ -14,13 +14,22 @@ import {
   Tv,
   Film,
   Trash2,
+  Play,
+  ExternalLink,
+  Award,
+  MonitorPlay,
 } from 'lucide-react';
 import CinemaPoster from './CinemaPoster';
-import { formatRuntimeOrSeasons } from '../engine/tasteEngine';
+import {
+  formatMoodLabel,
+  formatRuntimeOrSeasons,
+  getFinishTimeLabel,
+  getItemGenres,
+  getWatchVerdict,
+} from '../engine/tasteEngine';
 import {
   fetchOmdbForItem,
-  fetchTmdbCreditsForItem,
-  fetchTmdbForItem,
+  fetchTmdbDecisionDetails,
 } from '../services/liveApis';
 
 const TIER_BUTTONS = [
@@ -68,25 +77,20 @@ export default function DetailSheet({
     };
   }, [item, onClose]);
 
-  // Opportunistic live enrichment (poster/scores + cast/director credits for live TMDB titles)
+  // Opportunistic single-request live enrichment: trailer, streaming providers, age rating, real runtime/episodes, credits
   useEffect(() => {
     if (!item) return;
     setSyncNote('');
-    const needsTmdb = apiKeys?.tmdbKey && !item.posterUrl;
-    const needsCredits = apiKeys?.tmdbKey && item.tmdbId && (!item.cast || item.cast.length === 0);
-    const needsOmdb = apiKeys?.omdbKey && !item.omdbSyncedAt;
-    if (!needsTmdb && !needsCredits && !needsOmdb) return;
+    const needsTmdbDetails = Boolean(apiKeys?.tmdbKey) && !item.detailsSyncedAt;
+    const needsOmdb = Boolean(apiKeys?.omdbKey) && !item.omdbSyncedAt;
+    if (!needsTmdbDetails && !needsOmdb) return;
 
     let cancelled = false;
     (async () => {
       const patch = {};
-      if (needsTmdb) {
-        const t = await fetchTmdbForItem(item, apiKeys.tmdbKey);
-        if (t) Object.assign(patch, t);
-      }
-      if (needsCredits) {
-        const c = await fetchTmdbCreditsForItem(item, apiKeys.tmdbKey);
-        if (c) Object.assign(patch, c);
+      if (needsTmdbDetails) {
+        const d = await fetchTmdbDecisionDetails(item, apiKeys.tmdbKey);
+        if (d) Object.assign(patch, d);
       }
       if (needsOmdb) {
         const o = await fetchOmdbForItem({ ...item, ...patch }, apiKeys.omdbKey);
@@ -105,8 +109,24 @@ export default function DetailSheet({
   if (!item) return null;
 
   const hasLiveKeys = Boolean(apiKeys?.tmdbKey || apiKeys?.omdbKey);
+  const genres = getItemGenres(item);
   const directorNames = splitCreditNames(item.director || '');
   const castNames = Array.isArray(item.cast) ? item.cast.filter(Boolean) : [];
+  const moodTags = (Array.isArray(item.moods) ? item.moods : [])
+    .map(formatMoodLabel)
+    .filter(Boolean)
+    .slice(0, 4);
+  const finishTime = getFinishTimeLabel(item);
+  const verdict = getWatchVerdict(item, matchPct);
+
+  const trailerUrl = item.trailerKey
+    ? `https://www.youtube.com/watch?v=${encodeURIComponent(item.trailerKey)}`
+    : `https://www.youtube.com/results?search_query=${encodeURIComponent(
+        `${item.title} ${item.year || ''} official trailer`
+      )}`;
+
+  const streamProviders = item.watchProviders?.stream || [];
+  const rentProviders = item.watchProviders?.rent || [];
 
   const handleManualRefresh = async () => {
     if (!hasLiveKeys || refreshing) return;
@@ -115,12 +135,8 @@ export default function DetailSheet({
     try {
       const patch = {};
       if (apiKeys.tmdbKey) {
-        const t = await fetchTmdbForItem(item, apiKeys.tmdbKey);
-        if (t) Object.assign(patch, t);
-        if (item.tmdbId || patch.tmdbId) {
-          const c = await fetchTmdbCreditsForItem({ ...item, ...patch }, apiKeys.tmdbKey);
-          if (c) Object.assign(patch, c);
-        }
+        const d = await fetchTmdbDecisionDetails(item, apiKeys.tmdbKey);
+        if (d) Object.assign(patch, d);
       }
       if (apiKeys.omdbKey) {
         const o = await fetchOmdbForItem({ ...item, ...patch }, apiKeys.omdbKey);
@@ -128,7 +144,7 @@ export default function DetailSheet({
       }
       if (Object.keys(patch).length > 0) {
         onApplyEnrichment?.(item.id, patch);
-        setSyncNote('Live poster, cast & scores updated');
+        setSyncNote('Trailer, streaming, cast & scores updated');
       } else {
         setSyncNote('No newer data returned');
       }
@@ -195,6 +211,11 @@ export default function DetailSheet({
                   {item.type === 'series' ? <Tv size={11} /> : <Film size={11} />}
                   <span>{item.type === 'series' ? 'Series' : 'Movie'}</span>
                 </span>
+                {item.certification && (
+                  <span className="badge-cert" title="Maturity / Age Rating">
+                    {item.certification}
+                  </span>
+                )}
               </div>
 
               <h2 className="detail-sheet__title">{item.title}</h2>
@@ -205,11 +226,18 @@ export default function DetailSheet({
                 <span className="inline-icon-text">
                   <Clock size={12} />
                   {formatRuntimeOrSeasons(item)}
+                  {item.type === 'series' && item.episodeCount ? ` (${item.episodeCount} eps)` : ''}
                 </span>
+                {finishTime && (
+                  <>
+                    <span className="dot">•</span>
+                    <span className="finish-time-chip">{finishTime}</span>
+                  </>
+                )}
               </div>
 
               <div className="detail-sheet__genres">
-                {(item.genres || []).map((g) => (
+                {genres.map((g) => (
                   <span key={g} className="genre-tag">
                     {g}
                   </span>
@@ -217,6 +245,93 @@ export default function DetailSheet({
               </div>
             </div>
           </div>
+
+          {item.tagline && <p className="detail-tagline">&ldquo;{item.tagline}&rdquo;</p>}
+
+          {/* Quick Decision Strip: Official Trailer + Verdict */}
+          <div className="decision-bar">
+            <a
+              id="detail-trailer-btn"
+              className="trailer-btn"
+              href={trailerUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              <Play size={14} fill="currentColor" />
+              <span>{item.trailerKey ? 'Official Trailer' : 'Watch Trailer'}</span>
+              <ExternalLink size={11} className="trailer-btn__ext" />
+            </a>
+
+            <span className={`verdict-pill verdict-pill--${verdict.tone}`}>
+              <Sparkles size={12} />
+              <span>{verdict.label}</span>
+            </span>
+          </div>
+
+          {/* Where to Stream (TMDB regional Watch Providers) */}
+          {(streamProviders.length > 0 || rentProviders.length > 0) && (
+            <div className="providers-card">
+              <div className="providers-card__head">
+                <MonitorPlay size={13} className="gold-icon" />
+                <span>
+                  Where to Watch{' '}
+                  {item.watchProviders?.region ? `(${item.watchProviders.region})` : ''}
+                </span>
+              </div>
+              {streamProviders.length > 0 && (
+                <div className="providers-row">
+                  <span className="providers-row__lbl">Stream</span>
+                  <div className="providers-chips">
+                    {streamProviders.map((p) => (
+                      <span key={p.id || p.name} className="provider-chip">
+                        {p.logoUrl && (
+                          <img src={p.logoUrl} alt="" referrerPolicy="no-referrer" />
+                        )}
+                        <span>{p.name}</span>
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
+              {streamProviders.length === 0 && rentProviders.length > 0 && (
+                <div className="providers-row">
+                  <span className="providers-row__lbl">Rent</span>
+                  <div className="providers-chips">
+                    {rentProviders.map((p) => (
+                      <span key={p.id || p.name} className="provider-chip">
+                        {p.logoUrl && (
+                          <img src={p.logoUrl} alt="" referrerPolicy="no-referrer" />
+                        )}
+                        <span>{p.name}</span>
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Vibe / Mood Chips */}
+          {moodTags.length > 0 && (
+            <div className="vibe-row">
+              <span className="credits-row__lbl">Vibe</span>
+              <div className="vibe-chips">
+                {moodTags.map((m) => (
+                  <span key={m} className="vibe-chip">
+                    {m}
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Awards Callout (when synced from OMDb) */}
+          {item.awards && (
+            <div className="awards-pill">
+              <Award size={13} className="gold-icon" />
+              <span>{item.awards}</span>
+            </div>
+          )}
 
           {/* Clickable Cast & Director Pills — tap any name to browse their full filmography */}
           {(castNames.length > 0 || directorNames.length > 0) && (
@@ -302,7 +417,7 @@ export default function DetailSheet({
                 disabled={refreshing}
               >
                 <RefreshCw size={12} className={refreshing ? 'spin' : ''} />
-                <span>{refreshing ? 'Syncing live API...' : 'Refresh Live TMDB / OMDb'}</span>
+                <span>{refreshing ? 'Syncing live API...' : 'Refresh Trailer, Streaming & Scores'}</span>
               </button>
               {syncNote && <span className="sync-note">{syncNote}</span>}
             </div>

@@ -20,7 +20,7 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import CinemaPoster from './CinemaPoster';
-import { formatRuntimeOrSeasons, scoreItem } from '../engine/tasteEngine';
+import { formatRuntimeOrSeasons, getItemGenres, scoreItem } from '../engine/tasteEngine';
 
 export default function RateTab({
   catalog,
@@ -421,8 +421,12 @@ export default function RateTab({
                     </div>
 
                     <h2 className="swipe-card__title">{currentCard.title}</h2>
-                    <div className="swipe-card__genres">
-                      {(currentCard.genres || []).join(' · ')}
+                    <div className="genre-chip-row genre-chip-row--overlay">
+                      {getItemGenres(currentCard).slice(0, 3).map((g) => (
+                        <span key={g} className="genre-mini-pill">
+                          {g}
+                        </span>
+                      ))}
                     </div>
                     <p className="swipe-card__synopsis">{currentCard.synopsis}</p>
                   </div>
@@ -519,7 +523,9 @@ export default function RateTab({
                     <span className="dot">•</span>
                     <span>{formatRuntimeOrSeasons(item)}</span>
                   </div>
-                  <div className="title-card__genres">{(item.genres || []).slice(0, 2).join(' · ')}</div>
+                  <div className="title-card__genres">
+                    {getItemGenres(item).slice(0, 3).join(' · ')}
+                  </div>
                 </div>
 
                 <div className="quick-card__tiers">
