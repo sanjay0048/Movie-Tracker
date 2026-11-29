@@ -17,7 +17,6 @@ import {
 import CinemaPoster from './CinemaPoster';
 import {
   formatRuntimeOrSeasons,
-  getFinishTimeLabel,
   getItemGenres,
   scoreItem,
 } from '../engine/tasteEngine';
@@ -309,12 +308,6 @@ export default function WatchlistTab({
                           <span>{item.year}</span>
                           <span className="dot">•</span>
                           <span>{formatRuntimeOrSeasons(item)}</span>
-                          {item.type === 'movie' && getFinishTimeLabel(item) && (
-                            <>
-                              <span className="dot">•</span>
-                              <span>{getFinishTimeLabel(item)}</span>
-                            </>
-                          )}
                         </div>
 
                         <div className="genre-chip-row">

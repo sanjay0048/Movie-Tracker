@@ -2472,7 +2472,7 @@ code {
   position: relative;
   width: 100%;
   max-width: 396px;
-  height: clamp(232px, calc(100dvh - 332px - var(--safe-top) - var(--safe-bottom)), 450px);
+  height: clamp(210px, calc(100dvh - 366px - var(--safe-top) - var(--safe-bottom)), 442px);
   border-radius: var(--radius-xl);
   overflow: hidden;
   border: 1px solid var(--border-strong);
@@ -3393,6 +3393,132 @@ code {
   color: var(--gold-bright);
   font-size: 12px;
   font-weight: 600;
+}
+
+/* Quick Mood Strip on Watch Next */
+.wn-mood-strip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  margin: -2px 0;
+  padding: 1px 0;
+}
+
+.wn-mood-strip::-webkit-scrollbar {
+  display: none;
+}
+
+.wn-mood-pill {
+  flex-shrink: 0;
+  height: 27px;
+  padding: 0 11px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  font-weight: 600;
+  transition: all 0.14s ease;
+}
+
+.wn-mood-pill.is-active {
+  background: var(--gold-dim);
+  border-color: rgba(245, 197, 24, 0.45);
+  color: var(--gold-bright);
+  font-weight: 700;
+}
+
+/* My Streaming Apps Highlight inside DetailSheet & Profile Selector */
+.providers-card--matched {
+  border-color: rgba(52, 211, 153, 0.42);
+  background: linear-gradient(180deg, rgba(52, 211, 153, 0.08) 0%, var(--surface-2) 75%);
+}
+
+.provider-chip--mine {
+  background: rgba(52, 211, 153, 0.16);
+  border-color: rgba(52, 211, 153, 0.48);
+  color: var(--emerald);
+  font-weight: 700;
+}
+
+.providers-miss-note {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  line-height: 1.35;
+}
+
+.streaming-apps-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.streaming-app-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 34px;
+  padding: 0 12px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  font-weight: 600;
+  transition: all 0.14s ease;
+}
+
+.streaming-app-chip.is-active {
+  background: rgba(52, 211, 153, 0.15);
+  border-color: rgba(52, 211, 153, 0.48);
+  color: var(--emerald);
+  font-weight: 700;
+}
+
+/* More Like This Horizontal Strip in DetailSheet */
+.more-like-this {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.more-like-this__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+}
+
+.more-like-this__head h3 {
+  font-size: 14px;
+  font-weight: 800;
+  color: var(--text-primary);
+}
+
+.more-like-this__head span {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  font-weight: 600;
+}
+
+.more-like-this__row {
+  display: flex;
+  gap: 10px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding-bottom: 4px;
+}
+
+.more-like-this__row::-webkit-scrollbar {
+  display: none;
+}
+
+.more-like-this__row .title-card {
+  width: 112px;
+  flex-shrink: 0;
 }
 
 /* Animations */

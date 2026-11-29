@@ -552,6 +552,18 @@ export default function App() {
     [ensureCustomTitle, showToast, state.watchlist, state.watchLater, state.watchNextStep]
   );
 
+  const handleToggleStreamingApp = useCallback((appName) => {
+    if (!appName) return;
+    setState((prev) => {
+      const curr = Array.isArray(prev.streamingApps) ? prev.streamingApps : [];
+      const exists = curr.includes(appName);
+      return {
+        ...prev,
+        streamingApps: exists ? curr.filter((a) => a !== appName) : [...curr, appName],
+      };
+    });
+  }, []);
+
   const handleSaveKeys = useCallback((nextKeys) => {
     setApiKeys(nextKeys);
     saveApiKeys(nextKeys);
@@ -908,12 +920,14 @@ export default function App() {
             catalog={catalog}
             ratings={state.ratings}
             watchlist={state.watchlist}
+            streamingApps={state.streamingApps}
             profile={profile}
             apiKeys={apiKeys}
             enrichmentCache={enrichmentCache}
             installPrompt={installPrompt}
             isStandalone={isStandalone}
             loadingMore={loadingMore}
+            onToggleStreamingApp={handleToggleStreamingApp}
             onSaveApiKeys={handleSaveKeys}
             onBatchEnrichment={handleBatchEnrichment}
             onExpandHollywoodFromTmdb={handleExpandHollywoodWave}
@@ -1027,12 +1041,18 @@ export default function App() {
         ratingTier={selectedItem ? state.ratings[selectedItem.id]?.tier : null}
         inWatchlist={selectedItem ? state.watchlist.includes(selectedItem.id) : false}
         apiKeys={apiKeys}
+        streamingApps={state.streamingApps}
+        catalog={catalog}
+        ratings={state.ratings}
+        watchlist={state.watchlist}
+        profile={profile}
         onClose={popSheet}
         onRate={handleRate}
         onClearRating={handleClearRating}
         onToggleWatchlist={handleToggleWatchlist}
         onApplyEnrichment={handleApplyEnrichment}
         onSelectPerson={handleSelectPerson}
+        onSelectTitle={handleSelectTitle}
       />
 
       {/* Actor / Actress / Director Filmography Sheet */}

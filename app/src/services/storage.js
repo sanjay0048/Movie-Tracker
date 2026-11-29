@@ -2,6 +2,35 @@ const STORAGE_KEY = 'smdb_state_v1';
 const KEYS_STORAGE_KEY = 'smdb_api_keys_v1';
 const CACHE_STORAGE_KEY = 'smdb_enrichment_cache_v1';
 
+export const STREAMING_APP_OPTIONS = [
+  'Netflix',
+  'Prime Video',
+  'Apple TV+',
+  'Disney+',
+  'Max',
+  'Hulu',
+  'JioHotstar',
+];
+
+export const DEFAULT_STREAMING_APPS = ['Netflix', 'Prime Video'];
+
+export function matchesMyStreamingApp(providerName = '', myApps = DEFAULT_STREAMING_APPS) {
+  const lower = String(providerName || '').toLowerCase();
+  if (!lower) return false;
+  for (const app of myApps || []) {
+    const a = app.toLowerCase();
+    if (a === 'netflix' && lower.includes('netflix')) return true;
+    if (a === 'prime video' && (lower.includes('prime video') || lower.includes('amazon'))) return true;
+    if (a === 'apple tv+' && lower.includes('apple tv')) return true;
+    if (a === 'disney+' && (lower.includes('disney') || lower.includes('hotstar'))) return true;
+    if (a === 'jiohotstar' && (lower.includes('hotstar') || lower.includes('jiocinema'))) return true;
+    if (a === 'max' && (lower === 'max' || lower.includes('hbo'))) return true;
+    if (a === 'hulu' && lower.includes('hulu')) return true;
+    if (lower.includes(a)) return true;
+  }
+  return false;
+}
+
 export const DEFAULT_STATE = {
   ratings: {}, // { [id]: { tier: 'loved'|'liked'|'okayish'|'disliked', ratedAt: number } }
   skipped: [], // string[] of skipped ids in Rate tab
@@ -13,6 +42,7 @@ export const DEFAULT_STATE = {
   nowWatchingId: null, // id currently selected via "Watch Now"
   refreshEpoch: 0, // increments each Refresh tap to rotate shelves & pull fresh TMDB batches
   cooledOnRefresh: {}, // { [id]: { returnAtEpoch: number, returnAtTime: number } }
+  streamingApps: [...DEFAULT_STREAMING_APPS], // user's subscribed streaming services
 };
 
 export function loadAppState() {
@@ -35,6 +65,9 @@ export function loadAppState() {
         parsed.cooledOnRefresh && typeof parsed.cooledOnRefresh === 'object'
           ? parsed.cooledOnRefresh
           : {},
+      streamingApps: Array.isArray(parsed.streamingApps)
+        ? parsed.streamingApps
+        : [...DEFAULT_STREAMING_APPS],
     };
   } catch {
     return { ...DEFAULT_STATE };
@@ -112,6 +145,7 @@ export function exportBackupJson(state, enrichmentCache) {
       nowWatchingId: state.nowWatchingId,
       refreshEpoch: state.refreshEpoch,
       cooledOnRefresh: state.cooledOnRefresh,
+      streamingApps: state.streamingApps,
       enrichmentCache,
     },
   };
@@ -149,6 +183,9 @@ export function parseBackupJson(text) {
     src.cooledOnRefresh && typeof src.cooledOnRefresh === 'object'
       ? src.cooledOnRefresh
       : {};
+  const streamingApps = Array.isArray(src.streamingApps)
+    ? src.streamingApps
+    : [...DEFAULT_STREAMING_APPS];
   const enrichmentCache =
     src.enrichmentCache && typeof src.enrichmentCache === 'object'
       ? src.enrichmentCache
@@ -166,6 +203,7 @@ export function parseBackupJson(text) {
       nowWatchingId,
       refreshEpoch,
       cooledOnRefresh,
+      streamingApps,
     },
     enrichmentCache,
   };

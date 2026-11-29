@@ -22,8 +22,8 @@ import CinemaPoster from './CinemaPoster';
 import {
   buildWatchNextQueue,
   formatRuntimeOrSeasons,
-  getFinishTimeLabel,
   getItemGenres,
+  QUICK_MOODS,
 } from '../engine/tasteEngine';
 
 export default function WatchNextTab({
@@ -49,6 +49,7 @@ export default function WatchNextTab({
   onToggleWatchlist,
 }) {
   const [mediaFilter, setMediaFilter] = useState('all'); // 'all' | 'movie' | 'series'
+  const [moodFilter, setMoodFilter] = useState('all');
   const [showQuickRate, setShowQuickRate] = useState(false);
 
   const { current, coolingCount } = useMemo(
@@ -61,9 +62,10 @@ export default function WatchNextTab({
         watchNextStep,
         dismissed,
         mediaFilter,
+        moodFilter,
         profile,
       }),
-    [catalog, ratings, watchlist, watchLater, watchNextStep, dismissed, mediaFilter, profile]
+    [catalog, ratings, watchlist, watchLater, watchNextStep, dismissed, mediaFilter, moodFilter, profile]
   );
 
   const nowWatchingItem = useMemo(
@@ -190,6 +192,24 @@ export default function WatchNextTab({
         </div>
       </div>
 
+      {/* Quick Mood Strip */}
+      <div className="wn-mood-strip" role="group" aria-label="Quick mood filter">
+        {QUICK_MOODS.map((m) => (
+          <button
+            key={m.id}
+            type="button"
+            id={`wn-mood-${m.id}`}
+            className={`wn-mood-pill ${moodFilter === m.id ? 'is-active' : ''}`}
+            onClick={() => {
+              setMoodFilter(m.id);
+              setShowQuickRate(false);
+            }}
+          >
+            {m.label}
+          </button>
+        ))}
+      </div>
+
       {/* Active "Now Watching" Compact Strip (lets user rate in 1 tap once finished!) */}
       {nowWatchingItem && (
         <div className="now-watching-strip">
@@ -225,15 +245,27 @@ export default function WatchNextTab({
           <Sparkles size={28} className="gold-icon" />
           <h2>All caught up!</h2>
           <p>
-            You’ve rated or dismissed every title in this filter. Restore dismissed titles or load
-            more Hollywood releases from TMDB.
+            {moodFilter !== 'all'
+              ? 'No unrated picks left for this mood right now. Switch back to All Moods or try another vibe.'
+              : 'You’ve rated, watchlisted, or dismissed every title in this filter.'}
           </p>
-          {dismissed.length > 0 && (
-            <button type="button" className="primary-gold-btn" onClick={onResetDismissed}>
-              <RotateCcw size={14} />
-              <span>Restore Dismissed ({dismissed.length})</span>
-            </button>
-          )}
+          <div className="empty-state-actions">
+            {moodFilter !== 'all' && (
+              <button
+                type="button"
+                className="primary-gold-btn"
+                onClick={() => setMoodFilter('all')}
+              >
+                <span>Show All Moods</span>
+              </button>
+            )}
+            {dismissed.length > 0 && (
+              <button type="button" className="secondary-btn" onClick={onResetDismissed}>
+                <RotateCcw size={14} />
+                <span>Restore Dismissed ({dismissed.length})</span>
+              </button>
+            )}
+          </div>
         </div>
       ) : (
         <div className="wn-stage">
@@ -276,9 +308,6 @@ export default function WatchNextTab({
                 {current.rt && <span className="wn-rt-chip">RT {current.rt}%</span>}
                 <span className="swipe-card__meta-text">
                   {current.year} · {formatRuntimeOrSeasons(current)}
-                  {current.type === 'movie' && getFinishTimeLabel(current)
-                    ? ` · ${getFinishTimeLabel(current)}`
-                    : ''}
                 </span>
                 <button
                   type="button"

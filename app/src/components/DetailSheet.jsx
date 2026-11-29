@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   X,
   ArrowLeft,
@@ -18,12 +18,14 @@ import {
   ExternalLink,
   Award,
   MonitorPlay,
+  Check,
 } from 'lucide-react';
 import CinemaPoster from './CinemaPoster';
+import TitleCard from './TitleCard';
 import {
+  buildMoreLikeThis,
   formatMoodLabel,
   formatRuntimeOrSeasons,
-  getFinishTimeLabel,
   getItemGenres,
   getWatchVerdict,
 } from '../engine/tasteEngine';
@@ -31,6 +33,7 @@ import {
   fetchOmdbForItem,
   fetchTmdbDecisionDetails,
 } from '../services/liveApis';
+import { DEFAULT_STREAMING_APPS, matchesMyStreamingApp } from '../services/storage';
 
 const TIER_BUTTONS = [
   { id: 'loved', label: 'Loved', Icon: Heart, cls: 'tier-btn--loved' },
@@ -54,12 +57,18 @@ export default function DetailSheet({
   ratingTier,
   inWatchlist,
   apiKeys,
+  streamingApps = DEFAULT_STREAMING_APPS,
+  catalog = [],
+  ratings = {},
+  watchlist = [],
+  profile,
   onClose,
   onRate,
   onClearRating,
   onToggleWatchlist,
   onApplyEnrichment,
   onSelectPerson,
+  onSelectTitle,
 }) {
   const [refreshing, setRefreshing] = useState(false);
   const [syncNote, setSyncNote] = useState('');
@@ -77,7 +86,7 @@ export default function DetailSheet({
     };
   }, [item, onClose]);
 
-  // Opportunistic single-request live enrichment: trailer, streaming providers, age rating, real runtime/episodes, credits
+  // Opportunistic single-request live enrichment: trailer, streaming providers, real runtime/episodes, credits, More Like This
   useEffect(() => {
     if (!item) return;
     setSyncNote('');
@@ -106,6 +115,13 @@ export default function DetailSheet({
     };
   }, [item?.id]);
 
+  const watchlistSet = useMemo(() => new Set(watchlist || []), [watchlist]);
+
+  const moreLikeThis = useMemo(() => {
+    if (!item || !profile) return [];
+    return buildMoreLikeThis(item, catalog, profile, ratings, 8);
+  }, [item, catalog, profile, ratings]);
+
   if (!item) return null;
 
   const hasLiveKeys = Boolean(apiKeys?.tmdbKey || apiKeys?.omdbKey);
@@ -116,7 +132,6 @@ export default function DetailSheet({
     .map(formatMoodLabel)
     .filter(Boolean)
     .slice(0, 4);
-  const finishTime = getFinishTimeLabel(item);
   const verdict = getWatchVerdict(item, matchPct);
 
   const trailerUrl = item.trailerKey
@@ -125,8 +140,19 @@ export default function DetailSheet({
         `${item.title} ${item.year || ''} official trailer`
       )}`;
 
+  const myApps = Array.isArray(streamingApps) ? streamingApps : DEFAULT_STREAMING_APPS;
   const streamProviders = item.watchProviders?.stream || [];
   const rentProviders = item.watchProviders?.rent || [];
+
+  const sortedStreamProviders = [...streamProviders].sort((a, b) => {
+    const aMine = matchesMyStreamingApp(a.name, myApps) ? 1 : 0;
+    const bMine = matchesMyStreamingApp(b.name, myApps) ? 1 : 0;
+    return bMine - aMine;
+  });
+  const matchedMyApps = sortedStreamProviders.filter((p) =>
+    matchesMyStreamingApp(p.name, myApps)
+  );
+  const hasProviderInfo = streamProviders.length > 0 || rentProviders.length > 0;
 
   const handleManualRefresh = async () => {
     if (!hasLiveKeys || refreshing) return;
@@ -144,7 +170,7 @@ export default function DetailSheet({
       }
       if (Object.keys(patch).length > 0) {
         onApplyEnrichment?.(item.id, patch);
-        setSyncNote('Trailer, streaming, cast & scores updated');
+        setSyncNote('Trailer, streaming, similar & scores updated');
       } else {
         setSyncNote('No newer data returned');
       }
@@ -211,11 +237,6 @@ export default function DetailSheet({
                   {item.type === 'series' ? <Tv size={11} /> : <Film size={11} />}
                   <span>{item.type === 'series' ? 'Series' : 'Movie'}</span>
                 </span>
-                {item.certification && (
-                  <span className="badge-cert" title="Maturity / Age Rating">
-                    {item.certification}
-                  </span>
-                )}
               </div>
 
               <h2 className="detail-sheet__title">{item.title}</h2>
@@ -228,12 +249,6 @@ export default function DetailSheet({
                   {formatRuntimeOrSeasons(item)}
                   {item.type === 'series' && item.episodeCount ? ` (${item.episodeCount} eps)` : ''}
                 </span>
-                {finishTime && (
-                  <>
-                    <span className="dot">•</span>
-                    <span className="finish-time-chip">{finishTime}</span>
-                  </>
-                )}
               </div>
 
               <div className="detail-sheet__genres">
@@ -268,36 +283,56 @@ export default function DetailSheet({
             </span>
           </div>
 
-          {/* Where to Stream (TMDB regional Watch Providers) */}
-          {(streamProviders.length > 0 || rentProviders.length > 0) && (
-            <div className="providers-card">
+          {/* Where to Watch (highlights user's Netflix / Prime Video subscriptions!) */}
+          {hasProviderInfo && (
+            <div
+              className={`providers-card ${
+                matchedMyApps.length > 0 ? 'providers-card--matched' : ''
+              }`}
+            >
               <div className="providers-card__head">
                 <MonitorPlay size={13} className="gold-icon" />
                 <span>
-                  Where to Watch{' '}
-                  {item.watchProviders?.region ? `(${item.watchProviders.region})` : ''}
+                  {matchedMyApps.length > 0
+                    ? `Ready on Your Apps (${item.watchProviders?.region || 'US'})`
+                    : `Where to Watch (${item.watchProviders?.region || 'US'})`}
                 </span>
               </div>
-              {streamProviders.length > 0 && (
+
+              {sortedStreamProviders.length > 0 && (
                 <div className="providers-row">
                   <span className="providers-row__lbl">Stream</span>
                   <div className="providers-chips">
-                    {streamProviders.map((p) => (
-                      <span key={p.id || p.name} className="provider-chip">
-                        {p.logoUrl && (
-                          <img src={p.logoUrl} alt="" referrerPolicy="no-referrer" />
-                        )}
-                        <span>{p.name}</span>
-                      </span>
-                    ))}
+                    {sortedStreamProviders.map((p) => {
+                      const isMine = matchesMyStreamingApp(p.name, myApps);
+                      return (
+                        <span
+                          key={p.id || p.name}
+                          className={`provider-chip ${isMine ? 'provider-chip--mine' : ''}`}
+                        >
+                          {p.logoUrl && (
+                            <img src={p.logoUrl} alt="" referrerPolicy="no-referrer" />
+                          )}
+                          <span>{p.name}</span>
+                          {isMine && <Check size={11} />}
+                        </span>
+                      );
+                    })}
                   </div>
                 </div>
               )}
-              {streamProviders.length === 0 && rentProviders.length > 0 && (
+
+              {matchedMyApps.length === 0 && myApps.length > 0 && (
+                <div className="providers-miss-note">
+                  Not currently streaming on {myApps.join(' / ')} — grab via download or rent
+                </div>
+              )}
+
+              {sortedStreamProviders.length === 0 && rentProviders.length > 0 && (
                 <div className="providers-row">
                   <span className="providers-row__lbl">Rent</span>
                   <div className="providers-chips">
-                    {rentProviders.map((p) => (
+                    {rentProviders.slice(0, 4).map((p) => (
                       <span key={p.id || p.name} className="provider-chip">
                         {p.logoUrl && (
                           <img src={p.logoUrl} alt="" referrerPolicy="no-referrer" />
@@ -486,6 +521,29 @@ export default function DetailSheet({
               })}
             </div>
           </div>
+
+          {/* More Like This Horizontal Strip */}
+          {moreLikeThis.length > 0 && onSelectTitle && (
+            <div className="more-like-this">
+              <div className="more-like-this__head">
+                <h3>More Like This</h3>
+                <span>{moreLikeThis.length} similar</span>
+              </div>
+              <div className="more-like-this__row">
+                {moreLikeThis.map((sim) => (
+                  <TitleCard
+                    key={sim.id}
+                    item={sim}
+                    matchPct={sim.matchPct}
+                    ratingTier={ratings[sim.id]?.tier}
+                    inWatchlist={watchlistSet.has(sim.id)}
+                    onSelect={(picked) => onSelectTitle(picked)}
+                    compact
+                  />
+                ))}
+              </div>
+            </div>
+          )}
         </div>
       </div>
     </div>

@@ -1014,9 +1014,7 @@ export async function fetchTmdbDecisionDetails(item, tmdbKey) {
     }
 
     const isSeries = item.type === 'series';
-    const append = isSeries
-      ? 'credits,videos,watch/providers,content_ratings'
-      : 'credits,videos,watch/providers,release_dates';
+    const append = 'credits,videos,watch/providers,recommendations';
 
     const res = await tmdbFetch(
       `/${isSeries ? 'tv' : 'movie'}/${tmdbId}?append_to_response=${append}`,
@@ -1084,23 +1082,6 @@ export async function fetchTmdbDecisionDetails(item, tmdbKey) {
       }
     }
 
-    // Age / Maturity Certification (prefer user region or US)
-    const userRegion = detectUserRegion();
-    if (!isSeries && Array.isArray(data.release_dates?.results)) {
-      const regionEntry =
-        data.release_dates.results.find((r) => r.iso_3166_1 === 'US') ||
-        data.release_dates.results.find((r) => r.iso_3166_1 === userRegion) ||
-        data.release_dates.results[0];
-      const cert = regionEntry?.release_dates?.find((rd) => rd.certification)?.certification;
-      if (cert) patch.certification = cert;
-    } else if (isSeries && Array.isArray(data.content_ratings?.results)) {
-      const regionEntry =
-        data.content_ratings.results.find((r) => r.iso_3166_1 === 'US') ||
-        data.content_ratings.results.find((r) => r.iso_3166_1 === userRegion) ||
-        data.content_ratings.results[0];
-      if (regionEntry?.rating) patch.certification = regionEntry.rating;
-    }
-
     // Official YouTube Trailer key
     const videos = Array.isArray(data.videos?.results) ? data.videos.results : [];
     const ytVideos = videos.filter((v) => v.site === 'YouTube' && v.key);
@@ -1114,6 +1095,7 @@ export async function fetchTmdbDecisionDetails(item, tmdbKey) {
     }
 
     // Regional Watch Providers (Stream / Rent)
+    const userRegion = detectUserRegion();
     const wpResults = data['watch/providers']?.results || {};
     const chosenRegion = wpResults[userRegion]
       ? userRegion
@@ -1123,7 +1105,7 @@ export async function fetchTmdbDecisionDetails(item, tmdbKey) {
     const regionWp = chosenRegion ? wpResults[chosenRegion] : null;
     if (regionWp) {
       const mapProv = (arr = []) =>
-        arr.slice(0, 5).map((p) => ({
+        arr.slice(0, 6).map((p) => ({
           id: p.provider_id,
           name: p.provider_name,
           logoUrl: p.logo_path ? `https://image.tmdb.org/t/p/w92${p.logo_path}` : null,
@@ -1138,6 +1120,18 @@ export async function fetchTmdbDecisionDetails(item, tmdbKey) {
           link: regionWp.link || null,
         };
       }
+    }
+
+    // Live TMDB "More Like This" recommendations (Hollywood English titles)
+    const recs = Array.isArray(data.recommendations?.results)
+      ? data.recommendations.results
+      : [];
+    const similarItems = recs
+      .filter((r) => (!r.original_language || r.original_language === 'en') && r.poster_path)
+      .slice(0, 8)
+      .map((r) => mapTmdbResultToItem(r, isSeries ? 'series' : 'movie'));
+    if (similarItems.length > 0) {
+      patch.similarItems = similarItems;
     }
 
     return patch;

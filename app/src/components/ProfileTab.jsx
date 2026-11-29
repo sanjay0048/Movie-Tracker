@@ -17,6 +17,8 @@ import {
   Star,
   PlusCircle,
   Loader2,
+  MonitorPlay,
+  Check,
 } from 'lucide-react';
 import { GENRES } from '../data/catalog';
 import { formatRuntimeOrSeasons, getItemGenres, scoreItem } from '../engine/tasteEngine';
@@ -25,6 +27,7 @@ import {
   testOmdbKey,
   testTmdbKey,
 } from '../services/liveApis';
+import { DEFAULT_STREAMING_APPS, STREAMING_APP_OPTIONS } from '../services/storage';
 import CinemaPoster from './CinemaPoster';
 
 const HISTORY_FILTERS = [
@@ -40,12 +43,14 @@ export default function ProfileTab({
   catalog,
   ratings,
   watchlist,
+  streamingApps = DEFAULT_STREAMING_APPS,
   profile,
   apiKeys,
   enrichmentCache,
   installPrompt,
   isStandalone,
   loadingMore,
+  onToggleStreamingApp,
   onSaveApiKeys,
   onBatchEnrichment,
   onExpandHollywoodFromTmdb,
@@ -402,6 +407,35 @@ export default function ProfileTab({
             ))}
           </div>
         )}
+      </div>
+
+      {/* ==================== MY STREAMING APPS ==================== */}
+      <div className="settings-panel">
+        <div className="panel-title-row">
+          <MonitorPlay size={16} className="gold-icon" />
+          <h2>My Streaming Apps</h2>
+        </div>
+        <p className="muted-note">
+          SMDB highlights titles streaming on your apps inside every movie’s detail sheet (so you
+          know right away whether to play on your app or download elsewhere).
+        </p>
+        <div className="streaming-apps-grid" role="group" aria-label="My Streaming Apps">
+          {STREAMING_APP_OPTIONS.map((app) => {
+            const active = (streamingApps || []).includes(app);
+            return (
+              <button
+                key={app}
+                type="button"
+                className={`streaming-app-chip ${active ? 'is-active' : ''}`}
+                onClick={() => onToggleStreamingApp?.(app)}
+                aria-pressed={active}
+              >
+                {active && <Check size={12} />}
+                <span>{app}</span>
+              </button>
+            );
+          })}
+        </div>
       </div>
 
       {/* ==================== LIVE API KEYS (OPTIONAL) ==================== */}

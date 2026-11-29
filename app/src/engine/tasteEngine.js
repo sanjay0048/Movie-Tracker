@@ -35,16 +35,64 @@ export function formatMoodLabel(mood = '') {
     .join(' ');
 }
 
-export function getFinishTimeLabel(item) {
-  if (!item || item.type === 'series') return '';
-  const mins = item.runtimeMins || 120;
-  const end = new Date(Date.now() + mins * 60000);
-  try {
-    const formatted = end.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-    return `Ends ${formatted}`;
-  } catch {
-    return '';
+export const QUICK_MOODS = [
+  { id: 'all', label: 'All Moods' },
+  { id: 'mind-bending', label: 'Mind-Bending' },
+  { id: 'edge-of-seat', label: 'Edge-of-Seat' },
+  { id: 'dark-gritty', label: 'Dark & Gritty' },
+  { id: 'feel-good', label: 'Fun & Light' },
+  { id: 'emotional', label: 'Emotional' },
+  { id: 'spooky', label: 'Spooky' },
+];
+
+export function matchesQuickMood(item, moodId) {
+  if (!moodId || moodId === 'all') return true;
+  const genres = getItemGenres(item).map((g) => g.toLowerCase());
+  const moods = (item.moods || []).map((m) => String(m || '').toLowerCase());
+  const text = [...genres, ...moods].join(' ');
+
+  if (moodId === 'mind-bending') {
+    return (
+      genres.includes('sci-fi') ||
+      genres.includes('mystery') ||
+      /mind|twist|puzzle|cerebral|philosoph|time|dream|surreal|paradox|sci-fi/.test(text)
+    );
   }
+  if (moodId === 'edge-of-seat') {
+    return (
+      genres.includes('thriller') ||
+      genres.includes('suspense') ||
+      genres.includes('action') ||
+      /tense|intense|gripp|heist|chase|survival|adrenaline|high-stakes|fast|espionage/.test(text)
+    );
+  }
+  if (moodId === 'dark-gritty') {
+    return (
+      genres.includes('crime') ||
+      /gritty|dark|noir|brutal|brood|revenge|gang|bleak|cynic|corrupt|gangster/.test(text)
+    );
+  }
+  if (moodId === 'feel-good') {
+    return (
+      genres.includes('comedy') ||
+      genres.includes('adventure') ||
+      /fun|witty|feel-good|uplift|charm|heartwarm|light|satir|playful|hilarious|clever/.test(text)
+    );
+  }
+  if (moodId === 'emotional') {
+    return (
+      genres.includes('drama') ||
+      genres.includes('romance') ||
+      /emotion|heart|poignant|inspir|character|epic|moving|touching|bittersweet/.test(text)
+    );
+  }
+  if (moodId === 'spooky') {
+    return (
+      genres.includes('horror') ||
+      /horror|dread|eerie|spooky|supernatural|haunt|creepy|chilling/.test(text)
+    );
+  }
+  return true;
 }
 
 export function getWatchVerdict(item, matchPct) {
@@ -522,6 +570,7 @@ export function buildWatchNextQueue({
   watchNextStep,
   dismissed,
   mediaFilter, // 'all' | 'movie' | 'series'
+  moodFilter = 'all',
   profile,
 }) {
   const now = Date.now();
@@ -531,6 +580,7 @@ export function buildWatchNextQueue({
 
   const candidates = catalog.filter((item) => {
     if (mediaFilter && mediaFilter !== 'all' && item.type !== mediaFilter) return false;
+    if (moodFilter && moodFilter !== 'all' && !matchesQuickMood(item, moodFilter)) return false;
     if (ratings[item.id]) return false;
     if (wlSet.has(item.id)) return false;
     if (dismissedSet.has(item.id)) return false;
@@ -598,5 +648,94 @@ export function buildWatchNextQueue({
     coolingCount: cooling.length,
     totalCandidates: candidates.length,
   };
+}
+
+/**
+ * Builds a "More Like This" recommendation strip for a given movie or series
+ * by combining live TMDB recommendations (when synced) with local genre, mood,
+ * cast, and director similarity.
+ */
+export function buildMoreLikeThis(targetItem, catalog, profile, ratings, limit = 8) {
+  if (!targetItem) return [];
+  const normKey = (it) =>
+    `${it.type}:${(it.title || '').toLowerCase().replace(/[^a-z0-9]/g, '')}:${it.year || ''}`;
+
+  const targetKey = normKey(targetItem);
+  const targetGenres = new Set(getItemGenres(targetItem).map((g) => g.toLowerCase()));
+  const targetMoods = new Set(
+    (targetItem.moods || [])
+      .map((m) => String(m || '').toLowerCase())
+      .filter((m) => m && m !== 'live-discovery')
+  );
+  const targetCast = new Set((targetItem.cast || []).map((c) => c.toLowerCase()));
+  const targetDir = (targetItem.director || '').toLowerCase();
+
+  const catalogByKey = new Map();
+  for (const c of catalog || []) {
+    catalogByKey.set(normKey(c), c);
+  }
+
+  const out = [];
+  const seenKeys = new Set([targetKey]);
+
+  // 1. Live TMDB recommendations first (canonicalized against local catalog so posters/ratings stay intact)
+  if (Array.isArray(targetItem.similarItems)) {
+    for (const raw of targetItem.similarItems) {
+      const k = normKey(raw);
+      if (seenKeys.has(k)) continue;
+      seenKeys.add(k);
+      const canonical = catalogByKey.get(k) || raw;
+      if (ratings?.[canonical.id]?.tier === 'disliked') continue;
+      const { matchPct, reason } = scoreItem(canonical, profile, ratings || {});
+      out.push({ ...canonical, matchPct, reason, simScore: 100 });
+    }
+  }
+
+  // 2. Local catalog similarity ranking
+  const localScored = [];
+  for (const cand of catalog || []) {
+    const k = normKey(cand);
+    if (seenKeys.has(k) || cand.id === targetItem.id) continue;
+    if (ratings?.[cand.id]?.tier === 'disliked') continue;
+
+    let sim = 0;
+    const candGenres = getItemGenres(cand).map((g) => g.toLowerCase());
+    for (const g of candGenres) {
+      if (targetGenres.has(g)) sim += 3.0;
+    }
+    for (const m of cand.moods || []) {
+      if (targetMoods.has(String(m || '').toLowerCase())) sim += 2.4;
+    }
+    if (
+      targetDir &&
+      !targetDir.includes('live') &&
+      !targetDir.includes('tmdb') &&
+      cand.director &&
+      cand.director.toLowerCase() === targetDir
+    ) {
+      sim += 4.2;
+    }
+    for (const actor of cand.cast || []) {
+      if (targetCast.has(actor.toLowerCase())) sim += 3.0;
+    }
+    if (cand.type === targetItem.type) sim += 2.0;
+
+    if (sim <= 2.0) continue;
+
+    const { matchPct, reason } = scoreItem(cand, profile, ratings || {});
+    sim += matchPct * 0.035 + (cand.imdb || 7) * 0.15;
+    localScored.push({ ...cand, matchPct, reason, simScore: sim, _key: k });
+  }
+
+  localScored.sort((a, b) => b.simScore - a.simScore || b.matchPct - a.matchPct);
+
+  for (const item of localScored) {
+    if (out.length >= limit) break;
+    if (seenKeys.has(item._key)) continue;
+    seenKeys.add(item._key);
+    out.push(item);
+  }
+
+  return out.slice(0, limit);
 }
 
