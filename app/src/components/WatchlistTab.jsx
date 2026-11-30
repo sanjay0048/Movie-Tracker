@@ -49,6 +49,7 @@ export default function WatchlistTab({
   const allWatchlistItems = useMemo(() => {
     return (watchlist || [])
       .map((id, idx) => {
+        if (ratings?.[id]) return null;
         const item = catalogMap.get(id);
         if (!item) return null;
         const { matchPct, reason } = scoreItem(item, profile, ratings);

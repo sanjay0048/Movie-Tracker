@@ -3521,6 +3521,31 @@ code {
   flex-shrink: 0;
 }
 
+/* Already Seen section & search */
+#already-seen-section {
+  scroll-margin-top: 62px;
+}
+
+.seen-search-wrap {
+  display: flex;
+}
+
+.seen-search-input {
+  width: 100%;
+  height: 38px;
+  padding: 0 12px;
+  border-radius: 10px;
+  background: var(--bg-oled);
+  border: 1px solid var(--border-strong);
+  font-size: 13px;
+  color: var(--text-primary);
+  outline: none;
+}
+
+.seen-search-input:focus {
+  border-color: var(--gold);
+}
+
 /* Animations */
 @keyframes fadeIn {
   from {

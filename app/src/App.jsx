@@ -781,6 +781,15 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'instant' });
   };
 
+  const openAlreadySeen = () => {
+    setActiveTab('profile');
+    window.setTimeout(() => {
+      document
+        .getElementById('already-seen-section')
+        ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 60);
+  };
+
   return (
     <div className="app-shell">
       {/* Top OLED Header */}
@@ -797,10 +806,16 @@ export default function App() {
           </button>
 
           <div className="top-bar__meta">
-            <span className="rated-counter-pill" title="Titles rated in your Taste DNA">
+            <button
+              type="button"
+              id="header-seen-btn"
+              className="rated-counter-pill"
+              onClick={openAlreadySeen}
+              title="Open Already Seen list"
+            >
               <span className="gold-dot" aria-hidden="true" />
-              <span>{profile.totalRated} rated</span>
-            </span>
+              <span>{profile.totalRated} seen</span>
+            </button>
           </div>
         </div>
       </header>

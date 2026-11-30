@@ -380,8 +380,10 @@ export function buildDiscoverShelves({
   cooledOnRefresh = {},
 }) {
   const now = Date.now();
+  // Watched / rated titles live exclusively in "Already Seen" — never in Movies, Series, or Genre feeds
+  const unseenItems = (items || []).filter((item) => !ratings?.[item.id]);
 
-  const scoredPool = items.map((item) => {
+  const scoredPool = unseenItems.map((item) => {
     const { matchPct, reason } = scoreItem(item, profile, ratings);
     const coolEntry = cooledOnRefresh?.[item.id] || null;
     const isCooling =
@@ -416,7 +418,7 @@ export function buildDiscoverShelves({
       .filter((it) => (it.genres || []).includes(genreFilter))
       .sort((a, b) => b.freshScore - a.freshScore || b.imdb - a.imdb);
 
-    const hero = genreItems.find((it) => !ratings[it.id]) || genreItems[0] || null;
+    const hero = genreItems.find((it) => !it.isCooling) || genreItems[0] || null;
     return {
       hero,
       filteredGrid: genreItems,
@@ -429,18 +431,14 @@ export function buildDiscoverShelves({
     (a, b) => b.freshScore - a.freshScore || b.imdb - a.imdb
   );
   const hero =
-    sortedByFresh.find((it) => !ratings[it.id] && !it.isCooling) ||
-    sortedByFresh.find((it) => !ratings[it.id]) ||
+    sortedByFresh.find((it) => !it.isCooling) ||
     sortedByFresh[0] ||
     null;
 
   const shelves = [];
 
-  // 1. Top Picks For You
-  const topPicks = [
-    ...sortedByFresh.filter((it) => !ratings[it.id]),
-    ...sortedByFresh.filter((it) => ratings[it.id] && ratings[it.id].tier !== 'disliked'),
-  ].slice(0, 18);
+  // 1. Top Picks For You (unwatched only)
+  const topPicks = sortedByFresh.slice(0, 18);
   if (topPicks.length > 0) {
     shelves.push({
       id: 'top-picks',
@@ -685,18 +683,18 @@ export function buildMoreLikeThis(targetItem, catalog, profile, ratings, limit =
       if (seenKeys.has(k)) continue;
       seenKeys.add(k);
       const canonical = catalogByKey.get(k) || raw;
-      if (ratings?.[canonical.id]?.tier === 'disliked') continue;
+      if (ratings?.[canonical.id]) continue;
       const { matchPct, reason } = scoreItem(canonical, profile, ratings || {});
       out.push({ ...canonical, matchPct, reason, simScore: 100 });
     }
   }
 
-  // 2. Local catalog similarity ranking
+  // 2. Local catalog similarity ranking (unwatched only)
   const localScored = [];
   for (const cand of catalog || []) {
     const k = normKey(cand);
     if (seenKeys.has(k) || cand.id === targetItem.id) continue;
-    if (ratings?.[cand.id]?.tier === 'disliked') continue;
+    if (ratings?.[cand.id]) continue;
 
     let sim = 0;
     const candGenres = getItemGenres(cand).map((g) => g.toLowerCase());

@@ -65,6 +65,12 @@ export default function DiscoverTab({
     [catalog, mediaType]
   );
 
+  // Watched / rated titles move exclusively to Already Seen — never appear in Movies / Series / Genres
+  const unseenTypeCatalog = useMemo(
+    () => typeCatalog.filter((item) => !ratings?.[item.id]),
+    [typeCatalog, ratings]
+  );
+
   // Extract top Actors, Actresses & Directors from this tab's catalog, boosted by user Taste DNA
   const catalogStars = useMemo(() => {
     const counts = new Map();
@@ -122,11 +128,11 @@ export default function DiscoverTab({
     };
   }, [actorQuery, showActorPicker, apiKeys?.tmdbKey]);
 
-  // Local search results when typing
+  // Local search results when typing (unwatched only)
   const localSearchResults = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (!q) return null;
-    return typeCatalog
+    return unseenTypeCatalog
       .filter((item) => {
         const hay = `${item.title} ${item.director || ''} ${(item.genres || []).join(' ')} ${(
           item.cast || []
@@ -138,12 +144,12 @@ export default function DiscoverTab({
         return { ...item, matchPct, reason };
       })
       .sort((a, b) => b.matchPct - a.matchPct);
-  }, [typeCatalog, query, profile, ratings]);
+  }, [unseenTypeCatalog, query, profile, ratings]);
 
   const { hero, filteredGrid, shelves, frontRowIds } = useMemo(
     () =>
       buildDiscoverShelves({
-        items: typeCatalog,
+        items: unseenTypeCatalog,
         profile,
         ratings,
         watchlist,
@@ -151,7 +157,7 @@ export default function DiscoverTab({
         refreshEpoch,
         cooledOnRefresh,
       }),
-    [typeCatalog, profile, ratings, watchlist, genre, refreshEpoch, cooledOnRefresh]
+    [unseenTypeCatalog, profile, ratings, watchlist, genre, refreshEpoch, cooledOnRefresh]
   );
 
   const handleLiveSearch = async (e) => {
@@ -166,14 +172,19 @@ export default function DiscoverTab({
       const existingIds = new Set(catalog.map((c) => c.id));
       const existingTitles = new Set(catalog.map((c) => c.title.toLowerCase()));
       const enriched = results
-        .filter((r) => !existingIds.has(r.id) && !existingTitles.has(r.title.toLowerCase()))
+        .filter(
+          (r) =>
+            !ratings?.[r.id] &&
+            !existingIds.has(r.id) &&
+            !existingTitles.has(r.title.toLowerCase())
+        )
         .map((r) => {
           const { matchPct, reason } = scoreItem(r, profile, ratings);
           return { ...r, matchPct, reason };
         });
       setLiveResults(enriched);
       if (enriched.length === 0) {
-        setLiveError('No additional live titles found for that query.');
+        setLiveError('No additional unwatched live titles found for that query.');
       }
     } catch (err) {
       setLiveError(err.message || 'Live search failed.');
@@ -209,7 +220,7 @@ export default function DiscoverTab({
         <div className="discover-top__head">
           <div className="discover-top__title-wrap">
             <h1 className="page-heading">{headingLabel}</h1>
-            <span className="discover-count">{typeCatalog.length}</span>
+            <span className="discover-count">{unseenTypeCatalog.length}</span>
           </div>
           <button
             type="button"

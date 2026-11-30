@@ -100,10 +100,11 @@ export default function PersonSheet({
     };
   }, [personName, apiKeys?.tmdbKey]);
 
-  const combinedList = useMemo(() => {
-    if (!personName) return [];
+  const { combinedList, seenCount } = useMemo(() => {
+    if (!personName) return { combinedList: [], seenCount: 0 };
     const seenKeys = new Set();
     const out = [];
+    let watched = 0;
 
     const addItem = (item) => {
       const k = normalizeTitleKey(item);
@@ -111,6 +112,10 @@ export default function PersonSheet({
       seenKeys.add(k);
       // Always prefer the canonical item in catalog if present (preserves ratings, posters, IMDb/RT)
       const canonical = catalogByKey.get(k) || item;
+      if (ratings?.[canonical.id]) {
+        watched += 1;
+        return;
+      }
       const { matchPct, reason } = scoreItem(canonical, profile, ratings);
       out.push({ ...canonical, matchPct, reason });
     };
@@ -124,7 +129,10 @@ export default function PersonSheet({
       addItem(item);
     }
 
-    return out.sort((a, b) => b.matchPct - a.matchPct || (b.imdb || 0) - (a.imdb || 0));
+    return {
+      combinedList: out.sort((a, b) => b.matchPct - a.matchPct || (b.imdb || 0) - (a.imdb || 0)),
+      seenCount: watched,
+    };
   }, [personName, catalog, catalogByKey, liveItems, profile, ratings]);
 
   const filteredList = useMemo(() => {
@@ -191,7 +199,8 @@ export default function PersonSheet({
               </div>
               <h2 className="person-sheet__name">{personMeta?.name || personName}</h2>
               <p className="muted-tiny">
-                {combinedList.length} Hollywood {combinedList.length === 1 ? 'title' : 'titles'}
+                {combinedList.length} unwatched {combinedList.length === 1 ? 'title' : 'titles'}
+                {seenCount > 0 ? ` · ${seenCount} in Already Seen` : ''}
                 {loading ? ' · Loading full TMDB filmography...' : ''}
               </p>
             </div>
@@ -233,8 +242,11 @@ export default function PersonSheet({
           ) : filteredList.length === 0 ? (
             <div className="empty-state-card">
               <p>
-                No {mediaFilter === 'all' ? 'titles' : mediaFilter === 'series' ? 'series' : 'movies'}{' '}
-                found for {personName}.
+                {seenCount > 0
+                  ? `You’ve already seen all ${seenCount} listed titles for ${personName}. Find them in Profile → Already Seen.`
+                  : `No unwatched ${
+                      mediaFilter === 'all' ? 'titles' : mediaFilter === 'series' ? 'series' : 'movies'
+                    } found for ${personName}.`}
               </p>
             </div>
           ) : (

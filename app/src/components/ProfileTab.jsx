@@ -31,12 +31,11 @@ import { DEFAULT_STREAMING_APPS, STREAMING_APP_OPTIONS } from '../services/stora
 import CinemaPoster from './CinemaPoster';
 
 const HISTORY_FILTERS = [
-  { id: 'all', label: 'All Rated' },
+  { id: 'all', label: 'All Seen' },
   { id: 'loved', label: 'Loved' },
   { id: 'liked', label: 'Liked' },
   { id: 'okayish', label: 'Okayish' },
   { id: 'disliked', label: 'Disliked' },
-  { id: 'watchlist', label: 'Watchlist' },
 ];
 
 export default function ProfileTab({
@@ -62,14 +61,14 @@ export default function ProfileTab({
   onTriggerInstall,
 }) {
   const [historyFilter, setHistoryFilter] = useState('all');
+  const [seenMediaFilter, setSeenMediaFilter] = useState('all'); // 'all' | 'movie' | 'series'
+  const [seenQuery, setSeenQuery] = useState('');
   const [tmdbInput, setTmdbInput] = useState(apiKeys.tmdbKey || '');
   const [omdbInput, setOmdbInput] = useState(apiKeys.omdbKey || '');
   const [keyStatus, setKeyStatus] = useState({ type: '', message: '' });
   const [syncState, setSyncState] = useState({ running: false, pct: 0, text: '' });
   const [confirmReset, setConfirmReset] = useState(false);
   const fileInputRef = useRef(null);
-
-  const catalogMap = useMemo(() => new Map(catalog.map((c) => [c.id, c])), [catalog]);
 
   const movieCount = useMemo(
     () => catalog.filter((c) => c.type === 'movie').length,
@@ -80,28 +79,24 @@ export default function ProfileTab({
     [catalog]
   );
 
-  // History / Watchlist list
+  // Already Seen list (exclusive home of all watched / rated movies & series)
   const displayedList = useMemo(() => {
-    if (historyFilter === 'watchlist') {
-      return watchlist
-        .map((id) => catalogMap.get(id))
-        .filter(Boolean)
-        .map((item) => ({
-          item,
-          tier: ratings[item.id]?.tier || null,
-          ...scoreItem(item, profile, ratings),
-        }));
-    }
-
+    const q = seenQuery.trim().toLowerCase();
     return profile.ratedItems
       .filter((r) => historyFilter === 'all' || r.tier === historyFilter)
+      .filter((r) => seenMediaFilter === 'all' || r.item.type === seenMediaFilter)
+      .filter((r) => {
+        if (!q) return true;
+        const hay = `${r.item.title} ${(r.item.genres || []).join(' ')} ${r.item.year || ''}`.toLowerCase();
+        return hay.includes(q);
+      })
       .sort((a, b) => (b.ratedAt || 0) - (a.ratedAt || 0))
       .map((r) => ({
         item: r.item,
         tier: r.tier,
         ...scoreItem(r.item, profile, ratings),
       }));
-  }, [historyFilter, watchlist, catalogMap, profile, ratings]);
+  }, [historyFilter, seenMediaFilter, seenQuery, profile, ratings]);
 
   const handleSaveKeys = async () => {
     const cleaned = { tmdbKey: tmdbInput.trim(), omdbKey: omdbInput.trim() };
@@ -318,12 +313,37 @@ export default function ProfileTab({
         </div>
       </div>
 
-      {/* ==================== RATED HISTORY & WATCHLIST ==================== */}
-      <div className="settings-panel">
+      {/* ==================== ALREADY SEEN ==================== */}
+      <div id="already-seen-section" className="settings-panel">
         <div className="shelf-head">
-          <h2>Rated History &amp; Watchlist</h2>
+          <h2>Already Seen</h2>
           <span className="shelf-count">{displayedList.length}</span>
         </div>
+
+        <p className="muted-note">
+          Watched &amp; rated movies and series move here exclusively and won’t appear in Movies,
+          Series, Genres, Watch Next, or Watchlist.
+        </p>
+
+        {/* All / Movies / Series toggle inside Already Seen */}
+        {profile.totalRated > 0 && (
+          <div className="pill-row pill-row--tight" role="group" aria-label="Filter Already Seen by type">
+            {[
+              { id: 'all', label: `All (${profile.totalRated})` },
+              { id: 'movie', label: `Movies (${profile.mediaCounts.movie})` },
+              { id: 'series', label: `Series (${profile.mediaCounts.series})` },
+            ].map((m) => (
+              <button
+                key={m.id}
+                type="button"
+                className={`filter-pill filter-pill--sm ${seenMediaFilter === m.id ? 'is-active' : ''}`}
+                onClick={() => setSeenMediaFilter(m.id)}
+              >
+                {m.label}
+              </button>
+            ))}
+          </div>
+        )}
 
         <div className="pill-row pill-row--tight">
           {HISTORY_FILTERS.map((f) => (
@@ -338,15 +358,28 @@ export default function ProfileTab({
           ))}
         </div>
 
+        {profile.totalRated > 5 && (
+          <div className="seen-search-wrap">
+            <input
+              type="search"
+              id="already-seen-search"
+              className="seen-search-input"
+              placeholder="Search your Already Seen movies & series..."
+              value={seenQuery}
+              onChange={(e) => setSeenQuery(e.target.value)}
+            />
+          </div>
+        )}
+
         {displayedList.length === 0 ? (
           <p className="muted-note">
-            {historyFilter === 'watchlist'
-              ? 'No titles in your Watchlist yet. Tap any card to save it.'
-              : 'No titles in this category yet.'}
+            {profile.totalRated === 0
+              ? 'No watched titles yet. Any movie or series you rate moves here automatically.'
+              : 'No watched titles match this filter.'}
           </p>
         ) : (
           <div className="history-list">
-            {displayedList.slice(0, 40).map(({ item, tier, matchPct }) => (
+            {displayedList.slice(0, 200).map(({ item, tier, matchPct }) => (
               <button
                 key={item.id}
                 type="button"
@@ -395,11 +428,6 @@ export default function ProfileTab({
                   {tier === 'disliked' && (
                     <span className="tier-pill tier-pill--disliked">
                       <ThumbsDown size={11} /> Disliked
-                    </span>
-                  )}
-                  {!tier && (
-                    <span className="tier-pill tier-pill--wl">
-                      <Bookmark size={11} /> Saved
                     </span>
                   )}
                 </div>
